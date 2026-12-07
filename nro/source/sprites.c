@@ -180,10 +180,14 @@ void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_ti
         draw_sheet(sprites, renderer, &kf->loops[loop], song_time, bpm, width, height);
     }
 
-    /* Dim the scene so the lanes and arrows keep their contrast. */
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 70);
-    SDL_Rect shade = { 0, 0, width, height };
-    SDL_RenderFillRect(renderer, &shade);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    /* A miss drains the picture: the art goes grey until the next hit lands.
+     * SDL2's renderer cannot desaturate a texture, so the wash approximates it;
+     * the frozen frame comes from the front end handing us a stopped clock. */
+    if (sprites->frozen) {
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer, 130, 130, 138, 165);
+        SDL_Rect shade = { 0, 0, width, height };
+        SDL_RenderFillRect(renderer, &shade);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    }
 }

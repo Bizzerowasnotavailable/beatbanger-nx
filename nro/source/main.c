@@ -60,6 +60,10 @@ typedef struct {
     int thumb_level;
     int miss_lane;
     double miss_at;
+    int hit_lane;
+    double hit_at;
+    int frozen; /* miss state: the loop stops, the art greys, the song muffles */
+    double freeze_time;
     int scroll_side; /* bb_scroll_mode for the play view */
 
     double song_time;
@@ -476,6 +480,13 @@ static void try_hit(app *a, int lane)
     if (judgement >= 0) {
         a->last_judgement = judgement;
         a->last_judgement_at = now_seconds();
+        a->hit_lane = chart->notes[best].lane & 3;
+        a->hit_at = a->last_judgement_at;
+        if (a->frozen) {
+            a->frozen = 0;
+            a->sprites.frozen = 0;
+            audio_set_muffled(0);
+        }
         audio_hit();
     }
 }
@@ -502,6 +513,10 @@ static void update_play(app *a)
         a->last_judgement_at = now_seconds();
         a->miss_lane = chart->notes[a->cursor].lane & 3;
         a->miss_at = a->last_judgement_at;
+        a->frozen = 1;
+        a->freeze_time = a->song_time;
+        a->sprites.frozen = 1;
+        audio_set_muffled(1);
         a->cursor++;
     }
 }
@@ -514,7 +529,8 @@ static void draw_play(app *a)
     const bb_level *level = current_level(a);
     bb_chart *chart = &a->chartset.charts[a->chart_index];
 
-    bb_sprites_draw(&a->sprites, r, a->song_time, level ? level->bpm : 0.0, SCREEN_W, SCREEN_H);
+    double sprite_time = a->frozen ? a->freeze_time : a->song_time;
+    bb_sprites_draw(&a->sprites, r, sprite_time, level ? level->bpm : 0.0, SCREEN_W, SCREEN_H);
     if (strcmp(a->sprite_status, a->sprites.status) != 0) {
         snprintf(a->sprite_status, sizeof(a->sprite_status), "%s", a->sprites.status);
         blog("sheet: %s", a->sprite_status);
@@ -531,6 +547,8 @@ static void draw_play(app *a)
     view.scroll = a->scroll_side;
     view.last_judgement = a->last_judgement;
     view.judgement_age = now_seconds() - a->last_judgement_at;
+    view.hit_lane = a->hit_lane;
+    view.hit_age = now_seconds() - a->hit_at;
     view.miss_lane = a->miss_lane;
     view.miss_age = now_seconds() - a->miss_at;
     bb_playview_draw(r, &view, SCREEN_W, SCREEN_H);
@@ -860,6 +878,7 @@ int main(int argc, char **argv)
     memset(&a, 0, sizeof(a));
     a.thumb_level = -1;
     a.miss_lane = -1;
+    a.hit_lane = -1;
 
     log_open();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
@@ -1046,6 +1065,10 @@ int main(int argc, char **argv)
                         a.last_judgement_at = now_seconds();
                         a.miss_lane = lane;
                         a.miss_at = a.last_judgement_at;
+                        a.frozen = 1;
+                        a.freeze_time = a.song_time;
+                        a.sprites.frozen = 1;
+                        audio_set_muffled(1);
                     }
                     a.cursor++;
                 }

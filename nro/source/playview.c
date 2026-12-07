@@ -241,6 +241,20 @@ static const char *lane_glyph(int lane)
     }
 }
 
+/* Punch: a white circle pushed out from the receptor that fades as it grows. */
+static void draw_punch(SDL_Renderer *renderer, int cx, int cy, double age)
+{
+    if (age < 0.0 || age > 0.32) {
+        return;
+    }
+    int radius = 21 + (int)(age * 150.0);
+    int alpha = (int)(235.0 * (1.0 - age / 0.32));
+    ring_circle(renderer, cx, cy, radius, 3, (SDL_Color){ 255, 255, 255, (Uint8)alpha });
+    if (age < 0.10) {
+        fill_circle(renderer, cx, cy, 13, (SDL_Color){ 255, 255, 255, (Uint8)alpha });
+    }
+}
+
 static void draw_note(SDL_Renderer *renderer, const bb_playview *view, int cx, int cy, int lane)
 {
     SDL_Color color = lane_color(view, lane);
@@ -303,11 +317,22 @@ static void draw_hud(SDL_Renderer *renderer, const bb_playview *view, int width,
         box(renderer, bar_x, bar_y + 3, fill, 4, PV_WHITE);
     }
 
-    /* Five stars along the right edge. */
+    /* Five stars along the right edge, one per 10% of accuracy over 60%. */
+    int stars = 0;
+    if (view->state) {
+        double accuracy = bb_state_accuracy(view->state);
+        stars = (int)floor((accuracy - 0.5) * 10.0 + 0.0001);
+        if (stars < 0) {
+            stars = 0;
+        }
+        if (stars > 5) {
+            stars = 5;
+        }
+    }
     for (int i = 0; i < 5; i++) {
         int cx = width - 268 + i * 54;
         fill_star(renderer, cx, 62, 21, 9, PV_STAR_EDGE);
-        fill_star(renderer, cx, 62, 18, 7, PV_STAR);
+        fill_star(renderer, cx, 62, 18, 7, i < stars ? PV_STAR : (SDL_Color){ 70, 70, 78, 255 });
     }
 
     /* Score, right aligned, with the multiplier under it. */
@@ -344,9 +369,8 @@ static void draw_downscroll(SDL_Renderer *renderer, const bb_playview *view, int
         int cx = lane_x[lane];
         ring_circle(renderer, cx, receptor_y, 22, 5, color);
         fill_circle(renderer, cx, receptor_y, 14, (SDL_Color){ 10, 10, 14, 200 });
-        /* The receptor flashes as its note lands. */
-        if (view->last_judgement < BB_JUDGE_MISS && view->judgement_age < 0.18) {
-            fill_circle(renderer, cx, receptor_y, 12, color);
+        if (view->hit_lane == lane) {
+            draw_punch(renderer, cx, receptor_y, view->hit_age);
         }
     }
 
@@ -392,9 +416,7 @@ static void draw_sidescroll(SDL_Renderer *renderer, const bb_playview *view, int
     box(renderer, left, line_y, right - left, 2, (SDL_Color){ 210, 210, 220, 180 });
     ring_circle(renderer, target, line_y, 26, 4, (SDL_Color){ 220, 220, 230, 220 });
     ring_circle(renderer, target, line_y, 14, 3, (SDL_Color){ 150, 150, 165, 200 });
-    if (view->last_judgement < BB_JUDGE_MISS && view->judgement_age < 0.18) {
-        fill_circle(renderer, target, line_y, 16, PV_WHITE);
-    }
+    draw_punch(renderer, target, line_y, view->hit_age);
 
     const bb_chart *chart = view->chart;
     if (!chart || !chart->notes) {

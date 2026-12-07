@@ -22,6 +22,7 @@ typedef struct {
     int sheet_total;
     int background_index;
     SDL_Texture *background;
+    int frozen; /* a miss is showing: grey the art out */
     char status[192]; /* last sheet change, for the boot log */
 } bb_sprites;
 

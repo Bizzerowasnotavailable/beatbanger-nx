@@ -13,6 +13,8 @@ void audio_unload(void);
 void audio_hit(void);
 
 double audio_position(void);
+/* Lowpass the song while a miss is showing, so a dropped note is heard. */
+void audio_set_muffled(int on);
 double audio_length(void);
 int audio_rate(void);
 int audio_channels(void);

@@ -30,15 +30,13 @@ static int g_ready;
 static int g_playing;
 static char g_error[240];
 
+static int g_muffled;
+static float g_lowpass;
+
 static short g_click[CLICK_MS * 48];
 static int g_click_len;
 static int g_voice[VOICES];
 static int g_voice_age[VOICES];
-
-static Uint32 bytes_per_second(void)
-{
-    return (Uint32)g_have.freq * (Uint32)g_have.channels * 2u;
-}
 
 const char *audio_error(void)
 {
@@ -88,6 +86,12 @@ static void mix(void *userdata, Uint8 *stream, int len)
             if (g_voice[v] >= g_click_len) {
                 g_voice[v] = -1;
             }
+        }
+        if (g_muffled) {
+            g_lowpass += 0.045f * ((float)sample - g_lowpass);
+            sample = (int)(g_lowpass * 1.2f);
+        } else {
+            g_lowpass = (float)sample;
         }
         if (sample > 32767) {
             sample = 32767;
@@ -253,6 +257,11 @@ void audio_hit(void)
     g_voice[slot] = 0;
     g_voice_age[slot] = 0;
     SDL_UnlockAudioDevice(g_device);
+}
+
+void audio_set_muffled(int on)
+{
+    g_muffled = on != 0;
 }
 
 double audio_position(void)

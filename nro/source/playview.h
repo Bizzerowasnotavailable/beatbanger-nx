@@ -21,6 +21,8 @@ typedef struct {
     int scroll;          /* bb_scroll_mode */
     int last_judgement;  /* BB_JUDGE_*, or BB_JUDGE_COUNT for none */
     double judgement_age;
+    int hit_lane;
+    double hit_age;
     int miss_lane;
     double miss_age;
 } bb_playview;
