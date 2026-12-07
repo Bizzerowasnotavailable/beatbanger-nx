@@ -183,6 +183,47 @@ int bb_manifest_load(bb_arena *arena, const char *path, bb_manifest *out);
 int bb_manifest_verify(const bb_manifest *manifest, const char *root, int *checked);
 
 /* -------------------------------------------------------------------------
+ * install discovery (drag and drop mode)
+ *
+ * Scans the SD card for a game data tree instead of requiring a staged
+ * manifest: any folder that holds <pack>/<level>/config/notes.cfg works, as
+ * does a normal `Beat Banger` folder with its `data/` subfolder.
+ * ---------------------------------------------------------------------- */
+
+enum { BB_SOURCE_VERIFIED = 0, BB_SOURCE_SCANNED = 1 };
+enum { BB_SCAN_OK = 0, BB_SCAN_NO_DATA = -1 };
+
+typedef struct {
+    const char *id;          /* level folder name */
+    const char *root;        /* data root, e.g. "sdmc:/switch/Beat Banger/data" */
+    const char *dir;         /* "<pack>/<level>" relative to root */
+    const char *title;
+    const char *character;
+    const char *song;        /* absolute path, empty when the level has no audio */
+    const char *chart_names; /* "Virgin/Normal/Expert" */
+    double bpm;
+    double song_offset;
+    int chart_count;
+    int note_count;
+    int song_ok;             /* song exists and starts with an OggS header */
+} bb_level;
+
+typedef struct {
+    const char *root;
+    const char *engine;
+    const char *source_path; /* manifest that verified the data, if any */
+    int source;              /* BB_SOURCE_* */
+    bb_level *levels;
+    int level_count;
+    int verified_files;
+    char tried[1024];        /* newline separated probe log for the error screen */
+} bb_install;
+
+/* Probes the well known locations under each search root, then walks them to
+ * a bounded depth. Returns BB_SCAN_OK when at least one level was found. */
+int bb_scan_install(bb_arena *arena, bb_install *out, const char *const *search_roots, int search_root_count);
+
+/* -------------------------------------------------------------------------
  * 5x7 bitmap font (uppercase, digits, punctuation)
  * ---------------------------------------------------------------------- */
 

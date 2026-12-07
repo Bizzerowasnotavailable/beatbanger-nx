@@ -8,6 +8,61 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — 0.1.1: drag-and-drop install discovery
+
+Staging is no longer required. The NRO scans the SD card for a game data tree
+and accepts a plain copy of `Beat Banger/`, its `data/` folder, or any folder
+up to three levels deep that contains `<pack>/<level>/config/notes.cfg`.
+
+### What changed
+
+* `engine/src/bb_scan.c` (new): probe list for the documented locations, then
+  a bounded walk of `sdmc:/switch` and `sdmc:/` (queue of 192 folders, depth 3,
+  noisy system folders skipped). Directory type always confirmed with `stat()`
+  because a homebrew SD mount can report `DT_UNKNOWN`.
+* Level metadata is now read from the data itself: `meta.cfg` (title,
+  character, song), `settings.cfg` (bpm, song_offset), `asset.cfg` (song
+  override), and a chart summary (`chart_count`, names, note total) built with
+  the same chart loader the game uses. Scratch arena per level, so memory stays
+  flat across 12 levels.
+* Song presence is checked by magic: file exists and starts with `OggS`.
+* `bb_install` + `bb_level` in `bb.h`; the manifest path now only *verifies*,
+  it no longer supplies the level list.
+* Menu shows the discovered root, the engine string read from the user's own
+  `beatbanger.exe` (8 MiB window) and the integrity mode. `X` re-scans,
+  `Y` cycles difficulty.
+
+### Boot modes
+
+| Mode | Condition | Menu label |
+| --- | --- | --- |
+| Verified | `manifest.json` found (`sdmc:/switch/beatbanger/`, the data root, or its parent) and every hash matches | `VERIFIED - N FILES` |
+| Unverified | no manifest, configs parse, at least one level has an `OggS` song | `UNVERIFIED - YOUR FILES` |
+| Failed | no data tree, or data without any readable song | probed path list on the error screen |
+
+Hashing only happens when a manifest exists. A plain drag-and-drop boot hashes
+nothing, so a 600 MB install still opens in a second.
+
+### Verified
+
+```
+$ python tools/bbforge.py build
+warning: -Wformat-truncation on bounded path buffers (benign, snprintf clamps)
+linking beatbanger-nx.elf
+built ... beatbanger-nx.nro
+artifact: dist/beatbanger-nx.nro (6.4 MiB)
+```
+
+Also re-checked after the change: `bbforge detect` (12 levels), `bbforge stage
+--levels cathy_e1` (16 files, 7.3 MiB) and `bbforge verify` (OK).
+
+Still not verified: nothing has run on a Switch. The scan path, the menu
+labels and the play loop are compile-tested only. The specific thing to watch
+on hardware is `opendir` over `sdmc:` returning `DT_UNKNOWN` entries, which is
+why every directory test falls back to `stat`.
+
+---
+
 ## 2026-12-07 — 0.1.0: repository, tooling, engine skeleton, first NRO
 
 ### What landed

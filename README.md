@@ -17,8 +17,9 @@ Beat Banger is a Godot 4 rhythm game. Instead of emulating or embedding the Godo
 engine, this project reimplements the parts of the game that matter as a native
 Nintendo Switch application:
 
+* finds your install on the SD card on its own: drag and drop is enough
 * reads charts, level metadata and song references from **your** copy
-* verifies the staged data byte for byte (SHA-256 manifest) before booting
+* optionally checks the data byte for byte (SHA-256 manifest) when you staged it
 * runs a native 4-lane rhythm loop with judgement, combo, score and health
 * boots as a homebrew `.nro` from the SD card, at 720p, on stock clocks
 
@@ -42,9 +43,36 @@ in progress, and what is explicitly out of scope.
 ## Requirements
 
 * A Nintendo Switch with homebrew support (Atmosphère)
-* Your own Beat Banger installation (`beatbanger.exe` and the `data/` folder)
+* Your own Beat Banger installation (the `data/` folder is what matters; the
+  774 MB `beatbanger.exe` and the DLLs do not need to be copied)
 * For building: [devkitPro](https://devkitpro.org/) with `devkitA64`, `libnx`
   and the Switch portlibs (SDL2), plus Python 3.10+ for the staging tool
+
+## Game files on the SD card
+
+Drag and drop. Any of these are found automatically:
+
+```
+sdmc:/switch/beatbanger/data/                            <- data folder directly
+sdmc:/switch/beatbanger/Beat Banger/data/
+sdmc:/switch/Beat Banger/data/
+sdmc:/switch/Beat Banger/                                <- whole folder, data inside
+```
+
+Anything else under `sdmc:/switch/` (up to three folders deep) that ends in
+`data/<pack>/<level>/config/notes.cfg` is found too. Put `beatbanger-nx.nro`
+next to it and launch.
+
+Three integrity modes at boot:
+
+| Mode | When | What you see |
+| --- | --- | --- |
+| Verified | a `manifest.json` from `bbforge stage` is present and every hash matches | `VERIFIED - N FILES` |
+| Unverified | plain drag and drop, structure checks pass (configs parse, song starts with `OggS`) | `UNVERIFIED - YOUR FILES` |
+| Failed | nothing usable found | the list of paths that were probed |
+
+Prefer the verified path? Stage with `bbforge` and copy the `switch/` folder it
+produces instead. Both layouts keep working.
 
 ## Building
 
@@ -54,13 +82,15 @@ only) drives `make` from devkitPro. There are no PowerShell or shell scripts.
 ```sh
 python tools/bbforge.py doctor                       # check the toolchain
 python tools/bbforge.py detect                       # list levels in your copy
+python tools/bbforge.py build                        # dist/beatbanger-nx.nro
+
+# optional: hash-verified staging instead of drag and drop
 python tools/bbforge.py stage  --game "path/to/Beat Banger" --out sd
 python tools/bbforge.py verify --root sd
-python tools/bbforge.py build                        # dist/beatbanger-nx.nro
 ```
 
-Copy `beatbanger-nx.nro` and the staged `switch/beatbanger/` folder to your SD
-card, then launch it from the homebrew menu.
+Copy `beatbanger-nx.nro` to `sdmc:/switch/`, put your game data where the
+section above says, then launch it from the homebrew menu.
 
 ## Layout
 

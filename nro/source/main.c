@@ -1,8 +1,8 @@
 /* Beat Banger NX - Nintendo Switch front end.
  *
- * Boot order: mount the SD card, read the staged manifest, verify that the
- * data on the card is the data bbforge copied from your own installation,
- * then show the level list. Nothing runs without a valid manifest.
+ * Drag-and-drop boot: the install is discovered on the SD card, so copying
+ * `Beat Banger/` (or just its `data/` folder) under sdmc:/switch/ is enough.
+ * A staged manifest is optional and, when present, is verified before boot.
  *
  * Rendering and input are SDL2; all game logic is the portable engine in
  * ../engine.
@@ -16,16 +16,16 @@
 
 #include "bb.h"
 
-#define ROOT        "sdmc:/switch/beatbanger"
-#define SCREEN_W    1280
-#define SCREEN_H    720
-#define VISIBLE_SEC 2.2
+#define SCREEN_W     1280
+#define SCREEN_H     720
+#define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
+#define PATH_MAX_LEN 768
 
 typedef enum { VIEW_ERROR = 0, VIEW_MENU, VIEW_PLAY, VIEW_RESULTS } view_t;
 
 typedef struct {
-    int up, down, left, right, a, b, plus, x;
+    int up, down, left, right, a, b, plus, x, y;
 } pad_state;
 
 typedef struct {
@@ -33,21 +33,19 @@ typedef struct {
     SDL_Renderer *renderer;
     SDL_GameController *pad;
 
-    bb_arena arena;      /* manifest + level metadata */
+    bb_arena arena;      /* install metadata + optional manifest */
     bb_arena play_arena; /* one run: chart json + notes */
-    bb_manifest manifest;
+    bb_install install;
     bb_chartset chartset;
     bb_state state;
     uint8_t *judged;
 
     view_t view;
-    char error[768];
+    char error[1024];
 
     int level_index;
     int chart_index;
     int menu_offset;
-    int verified;
-    int verify_failures;
 
     double song_time;
     double song_started;
@@ -62,9 +60,22 @@ typedef struct {
 
 /* ------------------------------------------------------------------ util */
 
+static const SDL_Color COL_BG = { 10, 10, 16, 255 };
+static const SDL_Color COL_TEXT = { 245, 245, 250, 255 };
+static const SDL_Color COL_DIM = { 150, 150, 170, 255 };
+static const SDL_Color COL_GOOD = { 90, 220, 140, 255 };
+static const SDL_Color COL_BAD = { 230, 90, 90, 255 };
+
 static double now_seconds(void)
 {
     return (double)SDL_GetPerformanceCounter() / (double)SDL_GetPerformanceFrequency();
+}
+
+static void fill(SDL_Renderer *renderer, int x, int y, int w, int h, SDL_Color color)
+{
+    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    SDL_Rect rect = { x, y, w, h };
+    SDL_RenderFillRect(renderer, &rect);
 }
 
 static void draw_text(SDL_Renderer *renderer, int x, int y, int scale, const char *text, SDL_Color color)
@@ -109,11 +120,14 @@ static void draw_text_centered(SDL_Renderer *renderer, int center_x, int y, int 
     draw_text(renderer, center_x - text_width(text, scale) / 2, y, scale, text, color);
 }
 
-static void fill(SDL_Renderer *renderer, int x, int y, int w, int h, SDL_Color color)
+static void splash(app *a, const char *title, const char *subtitle)
 {
-    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-    SDL_Rect rect = { x, y, w, h };
-    SDL_RenderFillRect(renderer, &rect);
+    fill(a->renderer, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
+    draw_text_centered(a->renderer, SCREEN_W / 2, 300, 3, title, COL_TEXT);
+    if (subtitle) {
+        draw_text_centered(a->renderer, SCREEN_W / 2, 350, 1, subtitle, COL_DIM);
+    }
+    SDL_RenderPresent(a->renderer);
 }
 
 /* ------------------------------------------------------------------ state */
@@ -124,12 +138,12 @@ static void set_error(app *a, const char *message)
     a->view = VIEW_ERROR;
 }
 
-static const bb_manifest_level *current_level(const app *a)
+static const bb_level *current_level(const app *a)
 {
-    if (a->level_index < 0 || a->level_index >= a->manifest.level_count) {
+    if (a->level_index < 0 || a->level_index >= a->install.level_count) {
         return NULL;
     }
-    return &a->manifest.levels[a->level_index];
+    return &a->install.levels[a->level_index];
 }
 
 static void default_palette(bb_chartset *set)
@@ -158,67 +172,102 @@ static SDL_Color lane_color(const bb_chartset *set, int lane)
         color.r = (Uint8)set->colors[lane][0];
         color.g = (Uint8)set->colors[lane][1];
         color.b = (Uint8)set->colors[lane][2];
-        color.a = 255;
     }
     return color;
 }
 
-static void refresh_paths(app *a, char *notes_path, size_t notes_len, char *settings_path, size_t settings_len)
+/* ------------------------------------------------------------------- boot */
+
+static void try_manifest(app *a)
 {
-    const bb_manifest_level *level = current_level(a);
-    notes_path[0] = '\0';
-    settings_path[0] = '\0';
-    if (!level) {
+    char candidates[3][PATH_MAX_LEN];
+    snprintf(candidates[0], sizeof(candidates[0]), "sdmc:/switch/beatbanger/manifest.json");
+    snprintf(candidates[1], sizeof(candidates[1]), "%s/manifest.json", a->install.root);
+    snprintf(candidates[2], sizeof(candidates[2]), "%s/../manifest.json", a->install.root);
+
+    for (int i = 0; i < 3; i++) {
+        bb_manifest manifest;
+        if (bb_manifest_load(&a->arena, candidates[i], &manifest) != 0) {
+            continue;
+        }
+        char prefix[PATH_MAX_LEN];
+        snprintf(prefix, sizeof(prefix), "%s", candidates[i]);
+        char *slash = strrchr(prefix, '/');
+        if (!slash) {
+            continue;
+        }
+        *slash = '\0';
+
+        splash(a, "VERIFYING GAME FILES", "SHA-256 MANIFEST - THIS CAN TAKE A MOMENT");
+        int checked = 0;
+        int failures = bb_manifest_verify(&manifest, prefix, &checked);
+        if (failures > 0) {
+            snprintf(a->error, sizeof(a->error),
+                     "GAME FILE CHECK FAILED\n%d OF %d FILES MISSING OR MODIFIED\n"
+                     "RE-STAGE OR DELETE THE MANIFEST TO RUN UNVERIFIED",
+                     failures, checked + failures);
+            a->view = VIEW_ERROR;
+            return;
+        }
+        a->install.source = BB_SOURCE_VERIFIED;
+        a->install.verified_files = checked;
+        a->install.source_path = bb_strdup(&a->arena, candidates[i]);
+        if (manifest.engine && manifest.engine[0]) {
+            a->install.engine = manifest.engine;
+        }
         return;
     }
-    snprintf(notes_path, notes_len, "%s/%s/config/notes.cfg", ROOT, level->dir);
-    snprintf(settings_path, settings_len, "%s/%s/config/settings.cfg", ROOT, level->dir);
 }
 
-/* ------------------------------------------------------------------ boot */
-
-static int boot(app *a)
+static int scan_install(app *a, int allow_manifest)
 {
-    bb_arena_init(&a->arena, 16u << 20);
-    bb_arena_init(&a->play_arena, 32u << 20);
-    if (!a->arena.base || !a->play_arena.base) {
-        set_error(a, "OUT OF MEMORY");
+    bb_arena_reset(&a->arena);
+
+    splash(a, "SCANNING GAME FILES", "sdmc:/switch");
+
+    static const char *roots[] = { "sdmc:/switch", "sdmc:/" };
+    if (bb_scan_install(&a->arena, &a->install, roots, 2) != BB_SCAN_OK) {
+        snprintf(a->error, sizeof(a->error),
+                 "NO BEAT BANGER DATA FOUND\n\n"
+                 "COPY YOUR OWN 'Beat Banger' FOLDER\nOR JUST ITS data FOLDER TO sdmc:/switch/\n\n"
+                 "A FOLDER WITH THIS SHAPE IS ACCEPTED:\n"
+                 "  data/<pack>/<level>/config/notes.cfg\n\n"
+                 "LOOKED IN:\n%s",
+                 a->install.tried);
+        a->view = VIEW_ERROR;
         return -1;
     }
 
-    Result rc = fsdevMountSdmc();
-    if (R_FAILED(rc)) {
-        set_error(a, "CANNOT MOUNT SD CARD\nINSERT THE CARD AND REBOOT");
-        return -1;
+    if (allow_manifest) {
+        try_manifest(a);
+        if (a->view == VIEW_ERROR) {
+            return -1;
+        }
     }
 
-    char path[512];
-    snprintf(path, sizeof(path), "%s/" "manifest.json", ROOT);
-    int loaded = bb_manifest_load(&a->arena, path, &a->manifest);
-    if (loaded == -1) {
-        set_error(a,
-                  "NO STAGED GAME DATA FOUND\n"
-                  "EXPECTED sdmc:/switch/beatbanger/manifest.json\n"
-                  "RUN: python tools/bbforge.py stage --game <install> --out <sd>");
-        return -1;
-    }
-    if (loaded != 0) {
-        set_error(a, "MANIFEST UNREADABLE OR WRONG FORMAT\nRE-STAGE WITH THE CURRENT bbforge");
-        return -1;
+    if (a->install.source != BB_SOURCE_VERIFIED) {
+        int playable = 0;
+        for (int i = 0; i < a->install.level_count; i++) {
+            if (a->install.levels[i].song_ok) {
+                playable++;
+            }
+        }
+        if (playable == 0) {
+            snprintf(a->error, sizeof(a->error),
+                     "GAME DATA INCOMPLETE\nFOUND %d LEVELS BUT NO READABLE SONG\n"
+                     "COPY THE WHOLE data FOLDER FROM YOUR INSTALL\n\n"
+                     "ROOT: %s",
+                     a->install.level_count, a->install.root);
+            a->view = VIEW_ERROR;
+            return -1;
+        }
     }
 
-    a->verify_failures = bb_manifest_verify(&a->manifest, ROOT, &a->verified);
-    if (a->verify_failures > 0) {
-        set_error(a,
-                  "GAME FILE CHECK FAILED\n"
-                  "SOME STAGED FILES ARE MISSING OR MODIFIED\n"
-                  "RE-RUN: python tools/bbforge.py stage ... --clean");
-        return -1;
+    if (a->level_index >= a->install.level_count) {
+        a->level_index = 0;
+        a->menu_offset = 0;
     }
-    if (a->manifest.level_count <= 0) {
-        set_error(a, "STAGED DATA CONTAINS NO LEVELS");
-        return -1;
-    }
+    a->view = VIEW_MENU;
     return 0;
 }
 
@@ -226,21 +275,18 @@ static int boot(app *a)
 
 static void start_level(app *a)
 {
+    const bb_level *level = current_level(a);
+    if (!level) {
+        return;
+    }
     bb_arena_reset(&a->play_arena);
 
-    char notes_path[512];
-    char settings_path[512];
-    refresh_paths(a, notes_path, sizeof(notes_path), settings_path, sizeof(settings_path));
+    char notes_path[PATH_MAX_LEN];
+    snprintf(notes_path, sizeof(notes_path), "%s/%s/config/notes.cfg", level->root, level->dir);
 
-    double bpm = 128.0;
-    bb_value *settings = bb_load_config(&a->play_arena, settings_path);
-    if (settings) {
-        bpm = bb_vnum(bb_obj_get(settings, "bpm"), 128.0);
-    }
-
-    int charts = bb_chartset_load(&a->play_arena, notes_path, bpm, &a->chartset);
+    int charts = bb_chartset_load(&a->play_arena, notes_path, level->bpm, &a->chartset);
     if (charts <= 0) {
-        set_error(a, "CHART COULD NOT BE READ\nRE-STAGE THE LEVEL WITH bbforge");
+        set_error(a, "CHART COULD NOT BE READ\nCHECK THAT THE data FOLDER IS COMPLETE");
         return;
     }
     if (a->chart_index >= a->chartset.chart_count) {
@@ -260,7 +306,7 @@ static void start_level(app *a)
     a->last_judgement = BB_JUDGE_COUNT;
     a->last_judgement_at = -10.0;
     a->song_started = now_seconds();
-    a->song_time = -current_level(a)->song_offset;
+    a->song_time = -level->song_offset;
     a->end_time = bb_chart_duration(chart) + 2.0;
     a->view = VIEW_PLAY;
 }
@@ -306,11 +352,11 @@ static void update_play(app *a)
     }
     bb_chart *chart = &a->chartset.charts[a->chart_index];
     while (a->cursor < chart->note_count) {
-        if (a->judged[a->cursor] || (double)chart->notes[a->cursor].t + INPUT_WINDOW >= a->song_time) {
-            if (a->judged[a->cursor]) {
-                a->cursor++;
-                continue;
-            }
+        if (a->judged[a->cursor]) {
+            a->cursor++;
+            continue;
+        }
+        if ((double)chart->notes[a->cursor].t + INPUT_WINDOW >= a->song_time) {
             break;
         }
         a->judged[a->cursor] = 1;
@@ -319,25 +365,12 @@ static void update_play(app *a)
     }
 }
 
-static void draw_lane_columns(app *a, int *lane_x, int lane_w, int receptor_y)
-{
-    static const SDL_Color line = { 46, 46, 62, 255 };
-    for (int lane = 0; lane < 4; lane++) {
-        fill(a->renderer, lane_x[lane], 90, lane_w, receptor_y - 90 + 90, line);
-        fill(a->renderer, lane_x[lane] + 2, 92, lane_w - 4, receptor_y - 92 + 88, (SDL_Color){ 18, 18, 26, 255 });
-    }
-}
-
 static void draw_play(app *a)
 {
     SDL_Renderer *r = a->renderer;
-    SDL_Color white = { 245, 245, 250, 255 };
-    SDL_Color dim = { 150, 150, 170, 255 };
-    SDL_Color accent = { 255, 255, 255, 255 };
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
 
-    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 10, 10, 16, 255 });
-
-    const bb_manifest_level *level = current_level(a);
+    const bb_level *level = current_level(a);
     bb_chart *chart = &a->chartset.charts[a->chart_index];
 
     const int lane_w = 118;
@@ -348,18 +381,16 @@ static void draw_play(app *a)
     int lane_x[4];
     for (int lane = 0; lane < 4; lane++) {
         lane_x[lane] = start_x + lane * (lane_w + lane_gap);
+        fill(r, lane_x[lane], 90, lane_w, receptor_y - 90, (SDL_Color){ 46, 46, 62, 255 });
+        fill(r, lane_x[lane] + 2, 92, lane_w - 4, receptor_y - 94, (SDL_Color){ 18, 18, 26, 255 });
     }
 
-    draw_lane_columns(a, lane_x, lane_w, receptor_y);
-
-    /* receptors */
     for (int lane = 0; lane < 4; lane++) {
         SDL_Color color = lane_color(&a->chartset, lane);
         fill(r, lane_x[lane], receptor_y, lane_w, 14, color);
         fill(r, lane_x[lane] + 3, receptor_y + 3, lane_w - 6, 8, (SDL_Color){ 8, 8, 14, 255 });
     }
 
-    /* notes */
     for (int i = 0; i < chart->note_count; i++) {
         const bb_note *note = &chart->notes[i];
         if (a->judged[i]) {
@@ -388,66 +419,59 @@ static void draw_play(app *a)
         }
     }
 
-    /* HUD */
-    char buffer[128];
-    draw_text(r, 40, 30, 3, level ? level->title : "UNKNOWN", white);
+    char buffer[160];
+    draw_text(r, 40, 30, 3, level ? level->title : "UNKNOWN", COL_TEXT);
     snprintf(buffer, sizeof(buffer), "%s  %d/%d", chart->name, a->chart_index + 1, a->chartset.chart_count);
-    draw_text(r, 40, 62, 2, buffer, dim);
+    draw_text(r, 40, 62, 2, buffer, COL_DIM);
 
     snprintf(buffer, sizeof(buffer), "SCORE %d", a->state.score);
-    draw_text(r, SCREEN_W - text_width(buffer, 3) - 40, 30, 3, buffer, white);
-
+    draw_text(r, SCREEN_W - text_width(buffer, 3) - 40, 30, 3, buffer, COL_TEXT);
     snprintf(buffer, sizeof(buffer), "COMBO %d", a->state.combo);
-    draw_text(r, SCREEN_W - text_width(buffer, 2) - 40, 62, 2, buffer, dim);
-
+    draw_text(r, SCREEN_W - text_width(buffer, 2) - 40, 62, 2, buffer, COL_DIM);
     snprintf(buffer, sizeof(buffer), "ACC %.1f%%", bb_state_accuracy(&a->state) * 100.0);
-    draw_text(r, 40, SCREEN_H - 46, 2, buffer, dim);
+    draw_text(r, 40, SCREEN_H - 46, 2, buffer, COL_DIM);
 
     snprintf(buffer, sizeof(buffer), "PERFECT %d  GREAT %d  GOOD %d  BAD %d  MISS %d",
              a->state.counts[BB_JUDGE_PERFECT], a->state.counts[BB_JUDGE_GREAT],
              a->state.counts[BB_JUDGE_GOOD], a->state.counts[BB_JUDGE_BAD], a->state.counts[BB_JUDGE_MISS]);
-    draw_text(r, SCREEN_W - text_width(buffer, 1) - 40, SCREEN_H - 30, 1, buffer, dim);
+    draw_text(r, SCREEN_W - text_width(buffer, 1) - 40, SCREEN_H - 30, 1, buffer, COL_DIM);
 
-    /* health */
     int health_w = (int)(a->state.health * (SCREEN_W - 80));
     fill(r, 40, SCREEN_H - 20, SCREEN_W - 80, 8, (SDL_Color){ 40, 40, 54, 255 });
-    fill(r, 40, SCREEN_H - 20, health_w, 8, a->state.health < 0.3 ? (SDL_Color){ 220, 60, 60, 255 } : (SDL_Color){ 90, 220, 140, 255 });
+    fill(r, 40, SCREEN_H - 20, health_w, 8, a->state.health < 0.3 ? COL_BAD : COL_GOOD);
 
-    /* judgement flash */
     if (a->last_judgement < BB_JUDGE_COUNT && now_seconds() - a->last_judgement_at < 0.45) {
-        draw_text_centered(r, SCREEN_W / 2, 300, 4, bb_judge_name(a->last_judgement), accent);
+        draw_text_centered(r, SCREEN_W / 2, 300, 4, bb_judge_name(a->last_judgement), COL_TEXT);
     }
 
     if (a->song_time < 0.0) {
         snprintf(buffer, sizeof(buffer), "READY %.1f", -a->song_time);
-        draw_text_centered(r, SCREEN_W / 2, 250, 3, buffer, dim);
+        draw_text_centered(r, SCREEN_W / 2, 250, 3, buffer, COL_DIM);
     }
 }
 
 static void draw_results(app *a)
 {
     SDL_Renderer *r = a->renderer;
-    SDL_Color white = { 245, 245, 250, 255 };
-    SDL_Color dim = { 150, 150, 170, 255 };
-    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 10, 10, 16, 255 });
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
+    const bb_level *level = current_level(a);
 
-    const bb_manifest_level *level = current_level(a);
-    draw_text_centered(r, SCREEN_W / 2, 120, 4, a->state.failed ? "FAILED" : "CLEARED", white);
-    draw_text_centered(r, SCREEN_W / 2, 190, 2, level ? level->title : "", dim);
+    draw_text_centered(r, SCREEN_W / 2, 120, 4, a->state.failed ? "FAILED" : "CLEARED", COL_TEXT);
+    draw_text_centered(r, SCREEN_W / 2, 190, 2, level ? level->title : "", COL_DIM);
 
     char buffer[160];
     snprintf(buffer, sizeof(buffer), "SCORE %d", a->state.score);
-    draw_text_centered(r, SCREEN_W / 2, 260, 3, buffer, white);
+    draw_text_centered(r, SCREEN_W / 2, 260, 3, buffer, COL_TEXT);
     snprintf(buffer, sizeof(buffer), "ACCURACY %.1f%%", bb_state_accuracy(&a->state) * 100.0);
-    draw_text_centered(r, SCREEN_W / 2, 310, 2, buffer, dim);
+    draw_text_centered(r, SCREEN_W / 2, 310, 2, buffer, COL_DIM);
     snprintf(buffer, sizeof(buffer), "MAX COMBO %d", a->state.max_combo);
-    draw_text_centered(r, SCREEN_W / 2, 344, 2, buffer, dim);
+    draw_text_centered(r, SCREEN_W / 2, 344, 2, buffer, COL_DIM);
     snprintf(buffer, sizeof(buffer), "P %d  G %d  GD %d  B %d  M %d",
              a->state.counts[BB_JUDGE_PERFECT], a->state.counts[BB_JUDGE_GREAT],
              a->state.counts[BB_JUDGE_GOOD], a->state.counts[BB_JUDGE_BAD], a->state.counts[BB_JUDGE_MISS]);
-    draw_text_centered(r, SCREEN_W / 2, 390, 2, buffer, dim);
+    draw_text_centered(r, SCREEN_W / 2, 390, 2, buffer, COL_DIM);
 
-    draw_text_centered(r, SCREEN_W / 2, 520, 2, "A RETRY    B LEVEL LIST    + QUIT", white);
+    draw_text_centered(r, SCREEN_W / 2, 520, 2, "A RETRY    B LEVEL LIST    + QUIT", COL_TEXT);
 }
 
 /* ------------------------------------------------------------------- menu */
@@ -455,19 +479,24 @@ static void draw_results(app *a)
 static void draw_menu(app *a)
 {
     SDL_Renderer *r = a->renderer;
-    SDL_Color white = { 245, 245, 250, 255 };
-    SDL_Color dim = { 150, 150, 170, 255 };
-    SDL_Color select = { 90, 220, 140, 255 };
-    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 10, 10, 16, 255 });
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
 
-    draw_text(r, 60, 46, 4, "BEAT BANGER NX", white);
-    draw_text(r, 60, 96, 2, "STATIC RECOMPILATION - SELECT A LEVEL", dim);
+    draw_text(r, 60, 42, 4, "BEAT BANGER NX", COL_TEXT);
+    draw_text(r, 60, 92, 2, "SELECT A LEVEL", COL_DIM);
 
-    if (a->manifest.engine[0]) {
-        draw_text(r, 60, 126, 1, a->manifest.engine, dim);
+    if (a->install.source == BB_SOURCE_VERIFIED) {
+        char status[160];
+        snprintf(status, sizeof(status), "VERIFIED - %d FILES", a->install.verified_files);
+        draw_text(r, 60, 120, 1, status, COL_GOOD);
+    } else {
+        draw_text(r, 60, 120, 1, "UNVERIFIED - YOUR FILES", COL_DIM);
+    }
+    draw_text(r, 60, 134, 1, a->install.root, COL_DIM);
+    if (a->install.engine && a->install.engine[0]) {
+        draw_text(r, 60, 148, 1, a->install.engine, COL_DIM);
     }
 
-    const int rows = 8;
+    const int rows = 7;
     if (a->level_index < a->menu_offset) {
         a->menu_offset = a->level_index;
     }
@@ -477,43 +506,40 @@ static void draw_menu(app *a)
 
     for (int row = 0; row < rows; row++) {
         int index = a->menu_offset + row;
-        if (index >= a->manifest.level_count) {
+        if (index >= a->install.level_count) {
             break;
         }
-        const bb_manifest_level *level = &a->manifest.levels[index];
-        int y = 190 + row * 56;
-        int charts = (int)bb_arr_len(level->charts);
-        int notes = 0;
-        for (int c = 0; c < charts; c++) {
-            notes += bb_vint(bb_obj_get(bb_arr_at(level->charts, (size_t)c), "notes"), 0);
-        }
+        const bb_level *level = &a->install.levels[index];
+        int y = 186 + row * 62;
         if (index == a->level_index) {
-            fill(r, 40, y - 8, SCREEN_W - 80, 48, (SDL_Color){ 22, 46, 34, 255 });
-            draw_text(r, 56, y, 2, ">", select);
+            fill(r, 40, y - 10, SCREEN_W - 80, 54, (SDL_Color){ 22, 46, 34, 255 });
+            draw_text(r, 56, y, 2, ">", COL_GOOD);
         }
-        draw_text(r, 92, y, 2, level->title, index == a->level_index ? white : dim);
-        char buffer[96];
-        snprintf(buffer, sizeof(buffer), "%s  %d CHARTS  %d NOTES", level->character, charts, notes);
-        draw_text(r, 92, y + 22, 1, buffer, dim);
+        draw_text(r, 92, y, 2, level->title, index == a->level_index ? COL_TEXT : COL_DIM);
+
+        char buffer[160];
+        snprintf(buffer, sizeof(buffer), "%s  %d CHARTS  %d NOTES%s", level->character, level->chart_count,
+                 level->note_count, level->song_ok ? "" : "  [NO AUDIO]");
+        draw_text(r, 92, y + 24, 1, buffer, COL_DIM);
     }
 
     char footer[160];
-    snprintf(footer, sizeof(footer), "%d LEVELS  %d FILES VERIFIED", a->manifest.level_count, a->verified);
-    draw_text(r, 60, SCREEN_H - 70, 2, footer, dim);
-    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A PLAY   X DIFFICULTY   + QUIT", white);
+    snprintf(footer, sizeof(footer), "%d LEVELS   DIFFICULTY %d", a->install.level_count, a->chart_index + 1);
+    draw_text(r, 60, SCREEN_H - 70, 2, footer, COL_DIM);
+    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT  A PLAY  Y DIFFICULTY  X RESCAN  + QUIT", COL_TEXT);
 }
 
 static void draw_error(app *a)
 {
     SDL_Renderer *r = a->renderer;
     fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 18, 8, 10, 255 });
-    draw_text(r, 60, 60, 4, "BEAT BANGER NX", (SDL_Color){ 245, 245, 250, 255 });
-    draw_text(r, 60, 120, 2, "STARTUP CHECK FAILED", (SDL_Color){ 230, 90, 90, 255 });
+    draw_text(r, 60, 50, 4, "BEAT BANGER NX", COL_TEXT);
+    draw_text(r, 60, 100, 2, "STARTUP CHECK FAILED", COL_BAD);
 
-    int y = 180;
+    int y = 150;
     char line[160];
     const char *cursor = a->error;
-    while (*cursor && y < SCREEN_H - 80) {
+    while (*cursor && y < SCREEN_H - 60) {
         size_t len = 0;
         while (cursor[len] && cursor[len] != '\n' && len + 1 < sizeof(line)) {
             len++;
@@ -521,14 +547,14 @@ static void draw_error(app *a)
         memcpy(line, cursor, len);
         line[len] = '\0';
         draw_text(r, 60, y, 1, line, (SDL_Color){ 220, 220, 230, 255 });
-        y += 18;
+        y += 16;
         cursor += len;
         if (*cursor == '\n') {
-            y += 6;
+            y += 4;
             cursor++;
         }
     }
-    draw_text(r, 60, SCREEN_H - 50, 2, "+ QUIT", (SDL_Color){ 200, 200, 210, 255 });
+    draw_text(r, 60, SCREEN_H - 40, 2, "X RESCAN    + QUIT", COL_DIM);
 }
 
 /* ------------------------------------------------------------------ input */
@@ -555,9 +581,8 @@ static void poll_pad(app *a)
         a->pad_now.a |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_A);
         a->pad_now.b |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_B);
         a->pad_now.x |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_X);
+        a->pad_now.y |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_Y);
         a->pad_now.plus |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_START);
-        a->pad_now.up |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_Y);
-        a->pad_now.right |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_X);
     }
 
     const Uint8 *keys = SDL_GetKeyboardState(NULL);
@@ -569,6 +594,7 @@ static void poll_pad(app *a)
         a->pad_now.a |= keys[SDL_SCANCODE_RETURN] || keys[SDL_SCANCODE_SPACE];
         a->pad_now.b |= keys[SDL_SCANCODE_ESCAPE];
         a->pad_now.x |= keys[SDL_SCANCODE_TAB];
+        a->pad_now.y |= keys[SDL_SCANCODE_Y];
         a->pad_now.plus |= keys[SDL_SCANCODE_Q];
     }
 }
@@ -584,13 +610,12 @@ int main(int argc, char **argv)
 {
     app a;
     memset(&a, 0, sizeof(a));
-    a.chart_index = 0;
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
         return 1;
     }
     a.window = SDL_CreateWindow("Beat Banger NX", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_W,
-                               SCREEN_H, SDL_WINDOW_SHOWN);
+                                SCREEN_H, SDL_WINDOW_SHOWN);
     if (!a.window) {
         SDL_Quit();
         return 1;
@@ -606,13 +631,17 @@ int main(int argc, char **argv)
     }
     SDL_RenderSetLogicalSize(a.renderer, SCREEN_W, SCREEN_H);
 
-    fill(a.renderer, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 10, 10, 16, 255 });
-    draw_text_centered(a.renderer, SCREEN_W / 2, 300, 3, "CHECKING GAME FILES", (SDL_Color){ 240, 240, 250, 255 });
-    SDL_RenderPresent(a.renderer);
-
-    boot(&a);
-    if (a.view != VIEW_ERROR) {
-        a.view = VIEW_MENU;
+    bb_arena_init(&a.arena, 16u << 20);
+    bb_arena_init(&a.play_arena, 32u << 20);
+    if (!a.arena.base || !a.play_arena.base) {
+        set_error(&a, "OUT OF MEMORY");
+    } else {
+        Result rc = fsdevMountSdmc();
+        if (R_FAILED(rc)) {
+            set_error(&a, "CANNOT MOUNT THE SD CARD\nINSERT THE CARD AND REBOOT");
+        } else {
+            scan_install(&a, 1);
+        }
     }
 
     int running = 1;
@@ -631,31 +660,38 @@ int main(int argc, char **argv)
 
         switch (a.view) {
         case VIEW_ERROR:
-            draw_error(&a);
+            if (pressed(a.pad_now.x, a.pad_prev.x)) {
+                scan_install(&a, 1);
+            }
+            if (a.view == VIEW_ERROR) {
+                draw_error(&a);
+            }
             break;
 
         case VIEW_MENU:
             if (pressed(a.pad_now.up, a.pad_prev.up) && a.level_index > 0) {
                 a.level_index--;
             }
-            if (pressed(a.pad_now.down, a.pad_prev.down) && a.level_index + 1 < a.manifest.level_count) {
+            if (pressed(a.pad_now.down, a.pad_prev.down) && a.level_index + 1 < a.install.level_count) {
                 a.level_index++;
             }
+            if (pressed(a.pad_now.y, a.pad_prev.y) && a.install.level_count > 0) {
+                a.chart_index++;
+            }
             if (pressed(a.pad_now.x, a.pad_prev.x)) {
-                const bb_manifest_level *level = current_level(&a);
-                int charts = level ? (int)bb_arr_len(level->charts) : 0;
-                if (charts > 0) {
-                    a.chart_index = (a.chart_index + 1) % charts;
-                }
+                scan_install(&a, 1);
             }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
                 start_level(&a);
             }
-            draw_menu(&a);
+            if (a.view == VIEW_MENU) {
+                draw_menu(&a);
+            }
             break;
 
         case VIEW_PLAY: {
-            a.song_time = now_seconds() - a.song_started - current_level(&a)->song_offset;
+            const bb_level *level = current_level(&a);
+            a.song_time = now_seconds() - a.song_started - (level ? level->song_offset : 0.0);
             if (a.song_time >= 0.0) {
                 if (pressed(a.pad_now.left, a.pad_prev.left)) {
                     try_hit(&a, 0);
@@ -684,7 +720,9 @@ int main(int argc, char **argv)
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 a.view = VIEW_MENU;
             }
-            draw_results(&a);
+            if (a.view == VIEW_RESULTS) {
+                draw_results(&a);
+            }
             break;
         }
 
