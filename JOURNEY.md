@@ -8,6 +8,39 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — Decision: reimplement, do not chase a 1:1 reproduction
+
+Time-boxed spike: can the game's own Godot export run on the Switch instead of
+these hand-written screens?
+
+* The installed `beatbanger.exe` is a Godot **4.7.2.stable** export with a
+  665 MB PCK embedded in the exe (trailer magic `GDPC`, pack version 4,
+  directory unencrypted).
+* `data/`, the only thing this project reads, holds level **content** only:
+  `config/{notes,keyframes,settings,meta}.cfg`, `images/*.png`, `audio/*.ogg`.
+  Menus, note lanes, HUD, fonts and shaders live inside that PCK, so there was
+  never a file to "use" for them.
+* A homebrew Godot 4.7.2 Switch runtime exists and booted in Eden, but stopped
+  at project load:
+
+  ```
+  [   1.157] ERROR: Couldn't load project data at path "/". Is the .pck file missing?
+  [   1.157]    at: setup (main/main.cpp:2130)
+  ```
+
+  The runtime resolves its own directory as `/`, so the separate `.pck` was not
+  found in the game folder, at the SD root, or via `args.txt`/`--main-pack`.
+* The export also carries native extensions (`discord_game_sdk`, `.gdextension`
+  resources) that this runtime documents as unsupported (`dlopen` stubbed).
+
+Conclusion: a 1:1 reproduction means porting a game engine and its extensions
+before a single frame is drawn, and the parts that matter would still not be
+this repository's code. **This project is a reimplementation**, built from
+scratch and driven by the user's data files; the README now says that plainly.
+The spike artifacts (runtime NRO, extracted PCK) were removed from the SD card.
+
+---
+
 ## 2026-12-07 — 0.1.9 released; title, difficulty and miss feedback
 
 ### Release plumbing

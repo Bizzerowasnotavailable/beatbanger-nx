@@ -12,7 +12,7 @@
   <a href="https://github.com/Bizzerowasnotavailable/beatbanger-nx/stargazers">
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
-  <img alt="port progress" src="https://img.shields.io/badge/port_progress-5_of_11_milestones-e0a020?style=for-the-badge">
+  <img alt="remake progress" src="https://img.shields.io/badge/remake_progress-5_of_11_milestones-e0a020?style=for-the-badge">
   <img alt="version" src="https://img.shields.io/badge/version-0.1.9-2f81f7?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="720p on stock clocks" src="https://img.shields.io/badge/720p-stock_clocks-3fb950?style=for-the-badge">
@@ -32,19 +32,21 @@
 > The download contains no game data, no music and no art: bring your own copy
 > of Beat Banger. Verify the download with `sha256sum -c SHA256SUMS`.
 
-A native, static recompilation-style port of *Beat Banger* for the Nintendo Switch.
-The game logic is reimplemented from scratch in portable C99 (with a Rust tooling
-path planned) and renders at 720p on stock clocks. It does not ship the Godot
-runtime and it does not ship a single byte of the game's assets.
+A from-scratch remake of *Beat Banger* for the Nintendo Switch. Nothing is ported
+from the original binary: the game is rebuilt as a native application in portable
+C99 (with a Rust tooling path planned), SDL2 on the front end, rendering at 720p
+on stock clocks. It does not ship the Godot runtime and it does not ship a single
+byte of the game's assets — only the level content it reads from your copy.
 
 **You must own Beat Banger to play this.** This repository contains code only.
 No game files, no music, no art, no keys.
 
 ## What this is
 
-Beat Banger is a Godot 4 rhythm game. Instead of emulating or embedding the Godot
-engine, this project reimplements the parts of the game that matter as a native
-Nintendo Switch application:
+Beat Banger is a Godot 4 rhythm game whose menus, note lanes, HUD and shaders
+live inside its own Godot export. This project does not run or unpack that
+export: the game is recreated from scratch, with portable C99 for the rules,
+SDL2 for the screen and input, and your install on the SD card for the content.
 
 * finds your install on the SD card on its own: drag and drop is enough
 * reads charts, level metadata and song references from **your** copy
@@ -56,10 +58,18 @@ Nintendo Switch application:
   timing, sheet grids) over the play field
 * boots as a homebrew `.nro` from the SD card, at 720p, on stock clocks
 
-Status: pre-alpha. The engine, staging tooling, build path, song playback and
-sprite loops work; background layers, post-processing and grading parity are
-next. It is not a 1:1 clone of the original renderer. See [JOURNEY.md](JOURNEY.md) for what works, what is in
-progress, and what is explicitly out of scope.
+This is a **reimplementation, not a port**. The aim is a native feel that plays
+like the original, not a byte-for-byte reproduction: layout, timing and
+presentation are our own and are tuned by playing the real game. Behaviour that
+can be read out of your data (`notes.cfg`, `keyframes.cfg`, `settings.cfg`) is
+followed exactly; anything hard-coded inside the original's Godot scenes is
+matched by observation.
+
+Status: pre-alpha. The engine, staging tooling, build path, song playback,
+sprite loops, title screen, difficulty select, miss feedback and results grade
+work; background layers, post-processing, pause and the remaining menu screens
+are next. See [JOURNEY.md](JOURNEY.md) for what works, what is in progress, and
+what is explicitly out of scope.
 
 ## Progression
 
