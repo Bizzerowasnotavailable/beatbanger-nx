@@ -570,6 +570,63 @@ def cmd_detect(args) -> int:
     return 0
 
 
+def cmd_parity(args) -> int:
+    """Compile the Rust cfg parser to WebAssembly and compare it with the
+    reference loader over every level in the install."""
+    rustc = shutil.which("rustc")
+    runner = shutil.which("bun")
+    if runner is None:
+        raise SystemExit("error: bun not found (needed to run the WebAssembly parity harness)")
+    if rustc is None:
+        raise SystemExit("error: rustc not found (install nightly: rustup toolchain install nightly)")
+
+    install = find_install(args.game)
+    levels = install.levels()
+
+    out_dir = REPO_ROOT / "out" / "parity"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    wasm = out_dir / "bb_engine_rs.wasm"
+    source = REPO_ROOT / "rust" / "engine" / "src" / "lib.rs"
+    if not source.is_file():
+        raise SystemExit("error: %s missing" % source)
+
+    command = [
+        rustc,
+        "--edition",
+        "2021",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--crate-type",
+        "cdylib",
+        "-C",
+        "panic=abort",
+        "-O",
+        str(source),
+        "-o",
+        str(wasm),
+    ]
+    print("rustc   : wasm32-unknown-unknown cdylib")
+    completed = subprocess.run(command)
+    if completed.returncode != 0:
+        return completed.returncode
+
+    expected = {}
+    for level in levels:
+        key = (Path(level.pack) / level.directory.name).as_posix()
+        expected[key] = [len(level.charts), sum(len(c.notes) for c in level.charts)]
+    expected_path = out_dir / "expected.json"
+    expected_path.write_text(json.dumps(expected, indent=2), encoding="utf-8")
+
+    print("harness : %d levels" % len(expected))
+    env = {
+        **os.environ,
+        "WASM": str(wasm),
+        "DATA": str(install.root / "data"),
+        "EXPECTED": str(expected_path),
+    }
+    return subprocess.run([runner, str(REPO_ROOT / "tools" / "parity.mjs")], env=env).returncode
+
+
 def cmd_charts(args) -> int:
     install = find_install(args.game)
     levels = install.levels()
@@ -794,6 +851,9 @@ def main(argv=None) -> int:
     detect = sub.add_parser("detect", help="find the installation and list levels")
     detect.add_argument("--json", action="store_true")
     detect.set_defaults(func=cmd_detect)
+
+    parity = sub.add_parser("parity", help="compare the Rust cfg parser with the reference loader")
+    parity.set_defaults(func=cmd_parity)
 
     charts = sub.add_parser("charts", help="dump parsed charts as JSON")
     charts.add_argument("--level", action="append", help="level id (repeatable)")

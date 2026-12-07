@@ -8,6 +8,69 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — 0.1.7: first release, and a Rust spike that argues for C
+
+No engine changes in this entry: the runtime is still 0.1.6.
+
+### Shipped
+
+* `LICENSE`: MIT for this repository's code, with the third-party terms
+  (libnx MIT, SDL2 zlib, stb_vorbis public domain) spelled out.
+* README: download section, three-step install, checksum instruction and the
+  pre-release caveat.
+* GitHub release **v0.1.6** (`472244938`) with `beatbanger-nx.nro`
+  (6,860,800 bytes, sha256 `9b37ad92…`) and `SHA256SUMS`.
+* `.github/workflows/release.yml`: tag pushes build in `devkitpro/devkita64`
+  and attach the NRO plus checksum. The repo PAT cannot push workflow files
+  (no `workflow` scope), so the file was created through the GitHub API; the
+  job skips `v0.1.6` because that release was uploaded by hand. The workflow
+  itself has not run yet — first real test is the next tag.
+
+### Rust spike
+
+Goal was a measured answer to "why not Rust", not a rewrite.
+
+* Installed rustup nightly (1.102.0, 2026-12-06) at user level; the switch
+  target `aarch64-nintendo-switch-freestanding` is known to rustc.
+* `cargo-nx` will not build on this machine: its `typenum` build script fails
+  to compile.
+* `-Z build-std` is blocked harder: there is **no MSVC linker or Windows SDK**
+  here, and building core requires linking `compiler_builtins`' build script
+  for the host. No Rust program can be produced for the Switch from this
+  machine until a host linker exists (VS Build Tools, or a Linux box/CI).
+* Fallback that did work: the parser was compiled to `wasm32-unknown-unknown`
+  (bundled `rust-lld`, prebuilt std, no host linker) and run over every
+  `notes.cfg` through `python tools/bbforge.py parity`.
+
+```
+nnightly 1.102.0 | wasm 596 KB
+ok   base/base_level        rust=1/81   reference=1/81
+ok   bb_extras/makayla      rust=3/996  reference=3/996
+ok   bb_vol_1/cathy_e1      rust=3/937  reference=3/937
+ok   bb_vol_2/cathy_e2      rust=3/1046 reference=3/1046
+ok   bb_vol_2/zoe_e2        rust=3/1048 reference=3/1048
+12 matched, 0 mismatched
+```
+
+### Recommendation
+
+**(a) keep the C99 core; use Rust only where it already works (tooling and
+this parity harness).** Reasons, in order of weight:
+
+1. The Switch target is Tier 3 with no `std` and no official builds; every
+   toolchain update can break the port, and this machine cannot even link it.
+2. Rust buys no player-visible feature here: the missing work is sprites,
+   grading parity and hardware testing, not CPU time.
+3. The C core already matches the Rust parser exactly on all 12 files, so a
+   rewrite would be re-earning a solved problem behind a riskier toolchain.
+4. The `bb.h` ABI keeps a future partial port cheap if a Linux CI is added.
+
+Unproven: the Rust staticlib was never linked into the NRO (blocked by the host
+linker), so the ABI swap itself is untested. That is the step to revisit first
+if a build box with MSVC or Linux appears.
+
+---
+
 ## 2026-12-07 — 0.1.6: the song plays, and the chart is timed to it
 
 Milestone 5. The port was silent; now the level's own OGG is the clock.

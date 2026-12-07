@@ -1,0 +1,8 @@
+[build]
+target = "aarch64-nintendo-switch-freestanding"
+
+[unstable]
+build-std = ["core"]
+
+[target.aarch64-nintendo-switch-freestanding]
+rustflags = ["-C", "panic=abort"]

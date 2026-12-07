@@ -143,6 +143,7 @@ only) drives `make` from devkitPro. There are no PowerShell or shell scripts.
 python tools/bbforge.py doctor                       # check the toolchain
 python tools/bbforge.py detect                       # list levels in your copy
 python tools/bbforge.py build                        # dist/beatbanger-nx.nro
+python tools/bbforge.py parity                       # Rust parser vs the reference loader
 
 # optional: hash-verified staging instead of drag and drop
 python tools/bbforge.py stage  --game "path/to/Beat Banger" --out sd
