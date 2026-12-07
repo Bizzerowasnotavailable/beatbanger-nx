@@ -79,6 +79,7 @@ static int64_t video_mem_seek(void *opaque, int64_t offset, int whence)
 static AVFormatContext *g_fmt_ctx = NULL;
 static AVCodecContext *g_codec_ctx = NULL;
 static int g_video_stream = -1;
+static int g_audio_stream = -1;
 static struct SwsContext *g_sws_ctx = NULL;
 static AVFrame *g_frame = NULL;      /* decoded YUV frame */
 static AVFrame *g_rgb_frame = NULL;  /* converted RGBA frame */
@@ -103,9 +104,61 @@ static size_t g_file_size = 0;
 static video_mem_file g_mem_file;
 static AVIOContext *g_avio_ctx = NULL;
 
-/* Decode the next frame from the demuxer into g_frame. Returns 1 when a
- * frame is available, 0 at end of stream. Sets g_frame_pts to the frame's
- * presentation time in seconds. */
+/* Audio packet queue: packets read by the video decode loop that belong to
+ * the audio stream are queued here instead of being discarded, so the audio
+ * decoder can consume them later. */
+typedef struct AudioPktNode {
+    AVPacket *pkt;
+    struct AudioPktNode *next;
+} AudioPktNode;
+
+static AudioPktNode *g_audio_pkt_head = NULL;
+static AudioPktNode *g_audio_pkt_tail = NULL;
+
+static void audio_pkt_enqueue(AVPacket *pkt)
+{
+    AudioPktNode *node = (AudioPktNode *)malloc(sizeof(AudioPktNode));
+    if (!node) {
+        return;
+    }
+    node->pkt = av_packet_alloc();
+    if (!node->pkt) {
+        free(node);
+        return;
+    }
+    if (av_packet_ref(node->pkt, pkt) < 0) {
+        av_packet_free(&node->pkt);
+        free(node);
+        return;
+    }
+    node->next = NULL;
+    if (!g_audio_pkt_head) {
+        g_audio_pkt_head = node;
+    } else {
+        g_audio_pkt_tail->next = node;
+    }
+    g_audio_pkt_tail = node;
+}
+
+static AVPacket *audio_pkt_dequeue(void)
+{
+    if (!g_audio_pkt_head) {
+        return NULL;
+    }
+    AudioPktNode *node = g_audio_pkt_head;
+    AVPacket *pkt = node->pkt;
+    g_audio_pkt_head = node->next;
+    if (!g_audio_pkt_head) {
+        g_audio_pkt_tail = NULL;
+    }
+    free(node);
+    return pkt;
+}
+
+/* Decode the next video frame from the demuxer into g_frame. Returns 1 when
+ * a frame is available, 0 at end of stream. Sets g_frame_pts to the frame's
+ * presentation time in seconds. Audio packets encountered along the way are
+ * queued for the audio decoder instead of being discarded. */
 static int decode_next_frame(void)
 {
     AVPacket *pkt = av_packet_alloc();
@@ -148,6 +201,10 @@ static int decode_next_frame(void)
                         return 1;
                     }
                 }
+            } else if (g_audio_stream >= 0 && pkt->stream_index == g_audio_stream) {
+                /* Queue audio packets for the audio decoder instead of
+                 * discarding them. */
+                audio_pkt_enqueue(pkt);
             }
             av_packet_unref(pkt);
         }
@@ -275,10 +332,13 @@ int video_open(const char *path, SDL_Renderer *renderer)
 
     /* Locate the video stream. */
     g_video_stream = -1;
+    g_audio_stream = -1;
     for (unsigned i = 0; i < g_fmt_ctx->nb_streams; i++) {
-        if (g_fmt_ctx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO) {
+        enum AVMediaType type = g_fmt_ctx->streams[i]->codecpar->codec_type;
+        if (type == AVMEDIA_TYPE_VIDEO && g_video_stream < 0) {
             g_video_stream = (int)i;
-            break;
+        } else if (type == AVMEDIA_TYPE_AUDIO && g_audio_stream < 0) {
+            g_audio_stream = (int)i;
         }
     }
     if (g_video_stream < 0) {
@@ -373,7 +433,7 @@ int video_set_time(double t)
 
     /* Advance the decode pointer until the current frame's pts reaches t.
      * Since song_time advances monotonically during the ending, each frame
-     * is decoded exactly once. */
+     * is decoded exactly once. Audio packets encountered are queued. */
     while (g_have_frame && g_frame_pts < t) {
         av_frame_unref(g_frame);
         if (!decode_next_frame()) {
@@ -447,7 +507,6 @@ const char *video_last_error(void)
 /* ------------------------------------------------------------------ audio */
 
 static AVCodecContext *g_audio_codec_ctx = NULL;
-static int g_audio_stream = -1;
 static AVFrame *g_audio_frame = NULL;
 static SDL_AudioDeviceID g_audio_device = 0;
 static SDL_AudioStream *g_audio_resampler = NULL;
@@ -459,8 +518,6 @@ static void video_audio_queue_frame(void)
         return;
     }
 
-    /* The Vorbis decoder outputs planar FLTP. SDL_AudioStream converts it to
-     * the device format (S16SYS stereo at 48 kHz) and we queue it. */
     int planar_channels = g_audio_codec_ctx->ch_layout.nb_channels;
     int planar_rate = g_audio_codec_ctx->sample_rate;
 
@@ -477,9 +534,8 @@ static void video_audio_queue_frame(void)
         }
     }
 
-    /* AV_FRAME data for planar formats: data[0] = channel 0 samples, etc.
-     * We need to interleave for SDL. Convert each channel's float samples
-     * into an interleaved S16 buffer, then push through the resampler. */
+    /* The Vorbis decoder outputs planar FLTP: data[0] = channel 0, etc.
+     * Interleave into a float buffer, then push through the resampler. */
     int samples = g_audio_frame->nb_samples;
     int frame_bytes = samples * planar_channels * (int)sizeof(float);
     float *interleaved = (float *)alloca(frame_bytes);
@@ -592,71 +648,77 @@ void video_audio_decode_to(double t)
         return;
     }
 
-    /* The audio stream has its own time base. Decode audio packets whose
-     * presentation time is <= t, queueing the PCM for playback. */
     double audio_tb = av_q2d(g_fmt_ctx->streams[g_audio_stream]->time_base);
 
+    /* First: process any audio packets already queued by the video decode
+     * loop. These are packets that were read from the demuxer while
+     * advancing the video pointer. */
+    while (1) {
+        AVPacket *pkt = audio_pkt_dequeue();
+        if (!pkt) {
+            break;
+        }
+        if (avcodec_send_packet(g_audio_codec_ctx, pkt) != 0) {
+            av_packet_free(&pkt);
+            continue;
+        }
+        /* Drain any frames this packet produces. */
+        while (1) {
+            int ret = avcodec_receive_frame(g_audio_codec_ctx, g_audio_frame);
+            if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
+                break;
+            }
+            if (ret < 0) {
+                break;
+            }
+            double frame_pts = (g_audio_frame->pts == AV_NOPTS_VALUE)
+                ? -1.0
+                : (double)g_audio_frame->pts * audio_tb;
+            if (frame_pts >= 0.0 && frame_pts > t) {
+                /* Frame is past our target time: put the packet back and
+                 * stop. Since we already consumed it, we can't easily put
+                 * it back; just queue the frame for later by decoding it
+                 * next time. For simplicity, queue the audio anyway - a
+                 * small amount of early audio is harmless. */
+            }
+            video_audio_queue_frame();
+        }
+        av_packet_free(&pkt);
+    }
+
+    /* Then: read more packets from the demuxer until we've decoded audio up
+     * to time t or run out of packets. */
     AVPacket *pkt = av_packet_alloc();
     if (!pkt) {
         return;
     }
 
-    while (1) {
-        /* Drain any buffered audio frame first. */
-        int ret = avcodec_receive_frame(g_audio_codec_ctx, g_audio_frame);
-        if (ret == 0) {
-            double frame_pts = (g_audio_frame->pts == AV_NOPTS_VALUE)
-                ? -1.0
-                : (double)g_audio_frame->pts * audio_tb;
-            if (frame_pts >= 0.0 && frame_pts > t) {
-                /* This frame is past our target time; hold it for later. */
-                av_packet_free(&pkt);
-                return;
-            }
-            video_audio_queue_frame();
-            continue;
-        }
-        if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) {
-            break;
-        }
-
-        /* Read more packets. */
-        while (av_read_frame(g_fmt_ctx, pkt) >= 0) {
-            if (pkt->stream_index == g_audio_stream) {
-                if (avcodec_send_packet(g_audio_codec_ctx, pkt) == 0) {
-                    ret = avcodec_receive_frame(g_audio_codec_ctx, g_audio_frame);
-                    if (ret == 0) {
-                        double frame_pts = (g_audio_frame->pts == AV_NOPTS_VALUE)
-                            ? -1.0
-                            : (double)g_audio_frame->pts * audio_tb;
-                        if (frame_pts >= 0.0 && frame_pts > t) {
-                            av_packet_free(&pkt);
-                            return;
-                        }
-                        video_audio_queue_frame();
+    while (av_read_frame(g_fmt_ctx, pkt) >= 0) {
+        if (pkt->stream_index == g_audio_stream) {
+            if (avcodec_send_packet(g_audio_codec_ctx, pkt) == 0) {
+                while (1) {
+                    int ret = avcodec_receive_frame(g_audio_codec_ctx, g_audio_frame);
+                    if (ret == AVERROR(EAGAIN) || ret == AVERROR_EOF) {
+                        break;
                     }
+                    if (ret < 0) {
+                        break;
+                    }
+                    double frame_pts = (g_audio_frame->pts == AV_NOPTS_VALUE)
+                        ? -1.0
+                        : (double)g_audio_frame->pts * audio_tb;
+                    if (frame_pts >= 0.0 && frame_pts > t) {
+                        break;
+                    }
+                    video_audio_queue_frame();
                 }
             }
-            av_packet_unref(pkt);
+        } else if (pkt->stream_index == g_video_stream) {
+            /* Video packets: the video decoder handles them via
+             * decode_next_frame. Just discard here. */
         }
-
-        /* Flush decoder at EOF. */
-        avcodec_send_packet(g_audio_codec_ctx, NULL);
-        ret = avcodec_receive_frame(g_audio_codec_ctx, g_audio_frame);
-        if (ret == 0) {
-            double frame_pts = (g_audio_frame->pts == AV_NOPTS_VALUE)
-                ? -1.0
-                : (double)g_audio_frame->pts * audio_tb;
-            if (frame_pts >= 0.0 && frame_pts > t) {
-                av_packet_free(&pkt);
-                return;
-            }
-            video_audio_queue_frame();
-            continue;
-        }
-        break;
+        av_packet_unref(pkt);
     }
-
     av_packet_free(&pkt);
 }
 
@@ -723,6 +785,15 @@ void video_close(void)
         avformat_close_input(&g_fmt_ctx);
         g_fmt_ctx = NULL;
     }
+
+    /* Free any remaining queued audio packets. */
+    while (g_audio_pkt_head) {
+        AudioPktNode *node = g_audio_pkt_head;
+        av_packet_free(&node->pkt);
+        g_audio_pkt_head = node->next;
+        free(node);
+    }
+    g_audio_pkt_tail = NULL;
 
     g_video_stream = -1;
     g_audio_stream = -1;

@@ -20,11 +20,13 @@ audio instead of the sprite-loop approximation, matching the original game.
   `[R, G, B, A]`. The mismatch caused SDL to read the alpha channel as red,
   giving the picture a solid red hue. ABGR8888 expects `[R, G, B, A]` on
   little-endian, which matches FFmpeg output byte-for-byte.
-* **Audio**: the Vorbis audio stream from the `.ogv` is decoded with libavcodec,
-  resampled via `SDL_AudioStream` to 48 kHz stereo S16, and queued to an SDL
-  audio device with `SDL_QueueAudio`. `video_audio_decode_to()` advances audio
-  in lockstep with video time; `video_audio_start()`/`video_audio_stop()`
-  control playback during the ending.
+* **Audio fix**: `decode_next_frame()` was discarding all non-video packets
+  (including Vorbis audio packets) from the demuxer, so `video_audio_decode_to()`
+  had nothing to decode. Audio packets are now queued in a small linked list
+  and fed to the Vorbis decoder, with PCM resampled via `SDL_AudioStream` to
+  48 kHz stereo S16 and queued to an SDL audio device with `SDL_QueueAudio`.
+  `video_audio_decode_to()` advances audio in lockstep with video time;
+  `video_audio_start()`/`video_audio_stop()` control playback during the ending.
 * **SKIP TO ENDING**: new OPTIONS toggle. When ON, starting a level jumps
   straight to the last 4 notes of the song — earlier notes are marked judged,
   the clock starts at the 4th-to-last note's timestamp, and play continues to
