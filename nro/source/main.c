@@ -28,10 +28,11 @@
 #define INPUT_WINDOW 0.180
 #define PATH_MAX_LEN 768
 
-typedef enum { VIEW_ERROR = 0, VIEW_MENU, VIEW_PLAY, VIEW_RESULTS } view_t;
+typedef enum { VIEW_ERROR = 0, VIEW_MENU, VIEW_PLAY, VIEW_RESULTS, VIEW_TITLE, VIEW_DIFFICULTY } view_t;
 
 typedef struct {
     int up, down, left, right, a, b, plus, x, y;
+    int lane[4]; /* play lanes: B, A, D-pad down, D-pad right */
 } pad_state;
 
 typedef struct {
@@ -54,6 +55,10 @@ typedef struct {
     int level_index;
     int chart_index;
     int menu_offset;
+    SDL_Texture *thumb; /* thumb.png of the highlighted level, menu only */
+    int thumb_level;
+    int miss_lane;
+    double miss_at;
 
     double song_time;
     double song_started;
@@ -119,7 +124,7 @@ static void log_open(void)
     }
     fclose(handle);
     g_log_ready = 1;
-    blog("beatbanger-nx 0.1.8");
+    blog("beatbanger-nx 0.1.9");
 }
 
 /* ------------------------------------------------------------------ util */
@@ -502,6 +507,10 @@ static void update_play(app *a)
         }
         a->judged[a->cursor] = 1;
         bb_state_miss(&a->state);
+        a->last_judgement = BB_JUDGE_MISS;
+        a->last_judgement_at = now_seconds();
+        a->miss_lane = chart->notes[a->cursor].lane & 3;
+        a->miss_at = a->last_judgement_at;
         a->cursor++;
     }
 }
@@ -587,14 +596,45 @@ static void draw_play(app *a)
     fill(r, 40, SCREEN_H - 20, SCREEN_W - 80, 8, (SDL_Color){ 40, 40, 54, 255 });
     fill(r, 40, SCREEN_H - 20, health_w, 8, a->state.health < 0.3 ? COL_BAD : COL_GOOD);
 
+    /* Miss feedback: the lane flashes red and the word comes up in red, so a
+     * dropped note reads as a miss instead of vanishing silently. */
+    double miss_age = now_seconds() - a->miss_at;
+    if (a->miss_lane >= 0 && a->miss_lane < 4 && miss_age >= 0.0 && miss_age < 0.30) {
+        int alpha = (int)(110.0 * (1.0 - miss_age / 0.30));
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        fill(r, lane_x[a->miss_lane], 90, lane_w, receptor_y - 90, (SDL_Color){ 230, 60, 70, (Uint8)alpha });
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+    }
+
     if (a->last_judgement < BB_JUDGE_COUNT && now_seconds() - a->last_judgement_at < 0.45) {
-        draw_text_centered(r, SCREEN_W / 2, 300, 4, bb_judge_name(a->last_judgement), COL_TEXT);
+        draw_text_centered(r, SCREEN_W / 2, 300, 4, bb_judge_name(a->last_judgement),
+                           a->last_judgement == BB_JUDGE_MISS ? COL_BAD : COL_TEXT);
     }
 
     if (a->song_time < 0.0) {
         snprintf(buffer, sizeof(buffer), "READY %.1f", -a->song_time);
         draw_text_centered(r, SCREEN_W / 2, 250, 3, buffer, COL_DIM);
     }
+}
+
+static const char *grade_for(double accuracy)
+{
+    if (accuracy >= 0.99) {
+        return "S";
+    }
+    if (accuracy >= 0.95) {
+        return "A";
+    }
+    if (accuracy >= 0.90) {
+        return "B";
+    }
+    if (accuracy >= 0.80) {
+        return "C";
+    }
+    if (accuracy >= 0.70) {
+        return "D";
+    }
+    return "F";
 }
 
 static void draw_results(app *a)
@@ -605,6 +645,8 @@ static void draw_results(app *a)
 
     draw_text_centered(r, SCREEN_W / 2, 120, 4, a->state.failed ? "FAILED" : "CLEARED", COL_TEXT);
     draw_text_centered(r, SCREEN_W / 2, 190, 2, level ? level->title : "", COL_DIM);
+    draw_text(r, SCREEN_W - 220, 240, 7, grade_for(bb_state_accuracy(&a->state)), COL_GOOD);
+    draw_text(r, SCREEN_W - 220, 300, 1, "GRADE", COL_DIM);
 
     char buffer[160];
     snprintf(buffer, sizeof(buffer), "SCORE %d", a->state.score);
@@ -622,6 +664,50 @@ static void draw_results(app *a)
 }
 
 /* ------------------------------------------------------------------- menu */
+
+/* "Virgin/Normal/Expert" -> names[][], returns how many were found. */
+static int split_chart_names(const bb_level *level, char names[][48], int max)
+{
+    if (!level || !level->chart_names || !level->chart_names[0] || max < 1) {
+        return 0;
+    }
+    int count = 0;
+    const char *cursor = level->chart_names;
+    while (*cursor && count < max) {
+        int len = 0;
+        while (cursor[len] && cursor[len] != '/' && len < 47) {
+            len++;
+        }
+        memcpy(names[count], cursor, (size_t)len);
+        names[count][len] = '\0';
+        count++;
+        cursor += len;
+        if (*cursor == '/') {
+            cursor++;
+        }
+    }
+    return count;
+}
+
+/* The level list shows the pack's own thumbnail; it is loaded once per row. */
+static void ensure_thumb(app *a)
+{
+    if (a->thumb_level == a->level_index) {
+        return;
+    }
+    if (a->thumb) {
+        SDL_DestroyTexture(a->thumb);
+        a->thumb = NULL;
+    }
+    a->thumb_level = a->level_index;
+    const bb_level *level = current_level(a);
+    if (!level) {
+        return;
+    }
+    char path[PATH_MAX_LEN];
+    snprintf(path, sizeof(path), "%s/%s/thumb.png", level->root, level->dir);
+    a->thumb = IMG_LoadTexture(a->renderer, path);
+}
 
 static void draw_menu(app *a)
 {
@@ -670,10 +756,66 @@ static void draw_menu(app *a)
         draw_text(r, 92, y + 24, 1, buffer, COL_DIM);
     }
 
+    ensure_thumb(a);
+    if (a->thumb) {
+        SDL_Rect dst = { SCREEN_W - 340, 186, 300, 168 };
+        SDL_RenderCopy(r, a->thumb, NULL, &dst);
+    }
+
     char footer[160];
-    snprintf(footer, sizeof(footer), "%d LEVELS   DIFFICULTY %d", a->install.level_count, a->chart_index + 1);
+    snprintf(footer, sizeof(footer), "%d LEVELS", a->install.level_count);
     draw_text(r, 60, SCREEN_H - 70, 2, footer, COL_DIM);
-    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT  A PLAY  Y DIFFICULTY  X RESCAN  + QUIT", COL_TEXT);
+    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT  A DIFFICULTY  B BACK  X RESCAN  + QUIT", COL_TEXT);
+}
+
+static void draw_difficulty(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
+    const bb_level *level = current_level(a);
+
+    char names[4][48];
+    int count = split_chart_names(level, names, 4);
+    if (count < 1) {
+        count = 1;
+        snprintf(names[0], sizeof(names[0]), "DEFAULT");
+    }
+
+    draw_text(r, 60, 56, 3, level ? level->title : "", COL_TEXT);
+    char buffer[160];
+    snprintf(buffer, sizeof(buffer), "%s   %d BPM   %d NOTES", level ? level->character : "",
+             level ? (int)(level->bpm + 0.5) : 0, level ? level->note_count : 0);
+    draw_text(r, 60, 100, 1, buffer, COL_DIM);
+    if (level && level->song && level->song[0]) {
+        draw_text(r, 60, 116, 1, level->song, COL_DIM);
+    }
+    draw_text(r, 60, 170, 2, "SELECT DIFFICULTY", COL_DIM);
+
+    for (int i = 0; i < count && i < 6; i++) {
+        int y = 220 + i * 56;
+        if (i == a->chart_index) {
+            fill(r, 40, y - 12, SCREEN_W - 80, 50, (SDL_Color){ 22, 46, 34, 255 });
+            draw_text(r, 60, y, 2, ">", COL_GOOD);
+        }
+        draw_text(r, 100, y, 2, names[i], i == a->chart_index ? COL_TEXT : COL_DIM);
+    }
+
+    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A PLAY   B BACK", COL_TEXT);
+}
+
+static void draw_title(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
+    draw_text_centered(r, SCREEN_W / 2, 200, 8, "BEAT", COL_TEXT);
+    draw_text_centered(r, SCREEN_W / 2, 270, 8, "BANGER", COL_TEXT);
+    draw_text_centered(r, SCREEN_W / 2, 350, 2, "NINTENDO SWITCH EDITION", COL_DIM);
+    draw_text_centered(r, SCREEN_W / 2, 470, 3, "PRESS A", COL_TEXT);
+
+    char footer[160];
+    snprintf(footer, sizeof(footer), "%d LEVELS   + QUIT", a->install.level_count);
+    draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 70, 2, footer, COL_DIM);
+    draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 40, 1, a->install.root, COL_DIM);
 }
 
 static void draw_error(app *a)
@@ -744,6 +886,13 @@ static void poll_pad(app *a)
         a->pad_now.x |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_X);
         a->pad_now.y |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_Y);
         a->pad_now.plus |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_START);
+
+        /* Play lanes: the two face buttons the game uses on this layout, then
+         * the two D-pad directions the old build already mapped. */
+        a->pad_now.lane[0] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_B);
+        a->pad_now.lane[1] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_A);
+        a->pad_now.lane[2] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        a->pad_now.lane[3] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
     }
 
     if ((a->pad_now.up | a->pad_now.down | a->pad_now.left | a->pad_now.right | a->pad_now.a | a->pad_now.b |
@@ -765,6 +914,10 @@ static void poll_pad(app *a)
         a->pad_now.x |= keys[SDL_SCANCODE_TAB];
         a->pad_now.y |= keys[SDL_SCANCODE_Y];
         a->pad_now.plus |= keys[SDL_SCANCODE_Q];
+        a->pad_now.lane[0] |= keys[SDL_SCANCODE_LEFT] || keys[SDL_SCANCODE_Z];
+        a->pad_now.lane[1] |= keys[SDL_SCANCODE_UP] || keys[SDL_SCANCODE_X];
+        a->pad_now.lane[2] |= keys[SDL_SCANCODE_DOWN] || keys[SDL_SCANCODE_D];
+        a->pad_now.lane[3] |= keys[SDL_SCANCODE_RIGHT] || keys[SDL_SCANCODE_C];
     }
 }
 
@@ -779,6 +932,8 @@ int main(int argc, char **argv)
 {
     app a;
     memset(&a, 0, sizeof(a));
+    a.thumb_level = -1;
+    a.miss_lane = -1;
 
     log_open();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
@@ -856,6 +1011,10 @@ int main(int argc, char **argv)
         }
     }
 
+    if (a.view == VIEW_MENU) {
+        a.view = VIEW_TITLE;
+    }
+
     int running = 1;
     while (running) {
         SDL_Event event;
@@ -880,6 +1039,15 @@ int main(int argc, char **argv)
             }
             break;
 
+        case VIEW_TITLE:
+            if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                a.view = VIEW_MENU;
+            }
+            if (a.view == VIEW_TITLE) {
+                draw_title(&a);
+            }
+            break;
+
         case VIEW_MENU:
             if (pressed(a.pad_now.up, a.pad_prev.up) && a.level_index > 0) {
                 a.level_index--;
@@ -887,19 +1055,45 @@ int main(int argc, char **argv)
             if (pressed(a.pad_now.down, a.pad_prev.down) && a.level_index + 1 < a.install.level_count) {
                 a.level_index++;
             }
-            if (pressed(a.pad_now.y, a.pad_prev.y) && a.install.level_count > 0) {
-                a.chart_index++;
-            }
             if (pressed(a.pad_now.x, a.pad_prev.x)) {
                 scan_install(&a, 1);
             }
-            if (pressed(a.pad_now.a, a.pad_prev.a)) {
-                start_level(&a);
+            if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                a.view = VIEW_TITLE;
+            }
+            if (pressed(a.pad_now.a, a.pad_prev.a) && a.install.level_count > 0) {
+                a.chart_index = 0;
+                a.view = VIEW_DIFFICULTY;
             }
             if (a.view == VIEW_MENU) {
                 draw_menu(&a);
             }
             break;
+
+        case VIEW_DIFFICULTY: {
+            const bb_level *level = current_level(&a);
+            char names[4][48];
+            int charts = split_chart_names(level, names, 4);
+            if (charts < 1) {
+                charts = 1;
+            }
+            if (pressed(a.pad_now.up, a.pad_prev.up) && a.chart_index > 0) {
+                a.chart_index--;
+            }
+            if (pressed(a.pad_now.down, a.pad_prev.down) && a.chart_index + 1 < charts) {
+                a.chart_index++;
+            }
+            if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                a.view = VIEW_MENU;
+            }
+            if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                start_level(&a);
+            }
+            if (a.view == VIEW_DIFFICULTY) {
+                draw_difficulty(&a);
+            }
+            break;
+        }
 
         case VIEW_PLAY: {
             const bb_level *level = current_level(&a);
@@ -919,6 +1113,10 @@ int main(int argc, char **argv)
                     if (!a.judged[a.cursor]) {
                         a.judged[a.cursor] = 1;
                         bb_state_miss(&a.state);
+                        a.last_judgement = BB_JUDGE_MISS;
+                        a.last_judgement_at = now_seconds();
+                        a.miss_lane = lane;
+                        a.miss_at = a.last_judgement_at;
                     }
                     a.cursor++;
                 }
@@ -929,17 +1127,10 @@ int main(int argc, char **argv)
                 }
             }
             if (a.song_time >= 0.0) {
-                if (pressed(a.pad_now.left, a.pad_prev.left)) {
-                    try_hit(&a, 0);
-                }
-                if (pressed(a.pad_now.up, a.pad_prev.up)) {
-                    try_hit(&a, 1);
-                }
-                if (pressed(a.pad_now.down, a.pad_prev.down)) {
-                    try_hit(&a, 2);
-                }
-                if (pressed(a.pad_now.right, a.pad_prev.right)) {
-                    try_hit(&a, 3);
+                for (int lane = 0; lane < 4; lane++) {
+                    if (pressed(a.pad_now.lane[lane], a.pad_prev.lane[lane])) {
+                        try_hit(&a, lane);
+                    }
                 }
             }
             update_play(&a);
@@ -975,6 +1166,9 @@ int main(int argc, char **argv)
 
     if (a.pad) {
         SDL_GameControllerClose(a.pad);
+    }
+    if (a.thumb) {
+        SDL_DestroyTexture(a.thumb);
     }
     SDL_DestroyRenderer(a.renderer);
     SDL_DestroyWindow(a.window);
