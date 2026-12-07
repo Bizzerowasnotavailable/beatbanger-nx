@@ -3,6 +3,24 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 5.6: difficulty works on first visit, real pre-song splash
+
+* **Difficulty, first visit**: the screen read `a->chartset`, which is not
+  parsed until a level starts, so the first entry fell back to a single
+  `DEFAULT` card and only looked right after a song had been played. The
+  chartset is now parsed on entry (`ensure_chartset`, tracked with
+  `chartset_level`) and a failed parse shows `CHART COULD NOT BE READ` instead
+  of touching stale chart pointers.
+* **Pre-song splash**: the splash was painted inside the blocking load, so it
+  was never a screen of its own. It is now `VIEW_SPLASH`: `splash.png` fills the
+  screen with `LOADING`, the level title and `A START`, and it holds for 1.2 s
+  or until `A`, then the chart and song load. Retrying from the results screen
+  goes through the same screen, and a level without art logs and falls back to
+  a plain black splash.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.6`.
+
+---
+
 ## 2026-12-07 — 5.5: ink-aligned text, splash hold, retail difficulty screen
 
 * **Text spacing**: the renderer measured strings by advance width while the

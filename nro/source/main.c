@@ -28,14 +28,23 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "5.5"
+#define BB_VERSION   "5.6"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
 #define ENDING_MIN   2.0
 #define PATH_MAX_LEN 768
 
-typedef enum { VIEW_ERROR = 0, VIEW_MENU, VIEW_PLAY, VIEW_RESULTS, VIEW_TITLE, VIEW_DIFFICULTY, VIEW_OPTIONS } view_t;
+typedef enum {
+    VIEW_ERROR = 0,
+    VIEW_MENU,
+    VIEW_PLAY,
+    VIEW_RESULTS,
+    VIEW_TITLE,
+    VIEW_DIFFICULTY,
+    VIEW_OPTIONS,
+    VIEW_SPLASH,
+} view_t;
 
 typedef struct {
     int up, down, left, right, a, b, plus, x, y, l, r;
@@ -75,6 +84,13 @@ typedef struct {
     SDL_Texture *chart_icons[4];
     int chart_icon_level[4];
     int chart_icon_chart[4];
+
+    /* Chartset currently parsed for the difficulty screen / a run. */
+    int chartset_level;
+
+    /* Pre-song splash screen. */
+    SDL_Texture *splash_art;
+    double splash_started;
     int miss_lane;
     double miss_at;
     int hit_lane;
@@ -292,8 +308,6 @@ static void splash_song(app *a, const bb_level *level)
     draw_text_centered(a->renderer, SCREEN_W / 2, SCREEN_H - 100, 2, "LOADING", COL_TEXT);
     draw_text_centered(a->renderer, SCREEN_W / 2, SCREEN_H - 60, 1, level->title, COL_DIM);
     SDL_RenderPresent(a->renderer);
-    /* Hold the splash long enough to be read; decoding follows behind it. */
-    SDL_Delay(700);
     SDL_DestroyTexture(art);
 }
 
@@ -710,6 +724,7 @@ static void start_level(app *a)
         a->chart_index = 0;
     }
     default_palette(&a->chartset);
+    a->chartset_level = a->level_index;
     splash_song(a, level);
 
     bb_sprites_unload(&a->sprites);
@@ -1505,16 +1520,84 @@ static void draw_menu(app *a)
               (SDL_Color){ 110, 110, 122, 255 });
 }
 
+/* The difficulty screen needs the chart list before a run exists. Parsing it
+ * on entry fixes the first visit, which used to show a single DEFAULT card
+ * because the chartset was still the empty one from boot. */
+static void ensure_chartset(app *a)
+{
+    const bb_level *level = current_level(a);
+    if (!level) {
+        return;
+    }
+    if (a->chartset_level == a->level_index && a->chartset.chart_count > 0) {
+        return;
+    }
+    bb_arena_reset(&a->play_arena);
+    char path[PATH_MAX_LEN];
+    snprintf(path, sizeof(path), "%s/%s/config/notes.cfg", level->root, level->dir);
+    int charts = bb_chartset_load(&a->play_arena, path, level->bpm, &a->chartset);
+    if (charts > 0) {
+        default_palette(&a->chartset);
+        a->chartset_level = a->level_index;
+        blog("difficulty: loaded %d charts for %s", charts, level->id);
+    } else {
+        a->chartset.chart_count = 0;
+        blog("difficulty: chart load failed for %s", level->id);
+    }
+}
+
+/* Pre-song splash screen: the level's own art, held for a moment (or skipped
+ * with A) before the chart and song start loading. */
+static void begin_splash(app *a)
+{
+    if (a->splash_art) {
+        SDL_DestroyTexture(a->splash_art);
+        a->splash_art = NULL;
+    }
+    const bb_level *level = current_level(a);
+    if (level) {
+        char path[PATH_MAX_LEN];
+        snprintf(path, sizeof(path), "%s/%s/splash.png", level->root, level->dir);
+        a->splash_art = IMG_LoadTexture(a->renderer, path);
+        if (!a->splash_art) {
+            blog("splash: no art for %s", level->id);
+        }
+    }
+    a->splash_started = now_seconds();
+    a->view = VIEW_SPLASH;
+}
+
+static void draw_splash(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 0, 0, 0, 255 });
+    if (a->splash_art) {
+        SDL_RenderCopy(r, a->splash_art, NULL, NULL);
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+        fill(r, 0, SCREEN_H - 130, SCREEN_W, 130, (SDL_Color){ 0, 0, 0, 150 });
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+    }
+    const bb_level *level = current_level(a);
+    draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 96, 2, "LOADING", COL_TEXT);
+    if (level) {
+        draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 56, 1, level->title, COL_DIM);
+    }
+    draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 28, 1, "A START", (SDL_Color){ 110, 110, 122, 255 });
+}
+
 static void draw_difficulty(app *a)
 {
     SDL_Renderer *r = a->renderer;
     fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 6, 6, 8, 255 });
 
+    ensure_chartset(a);
     const bb_chartset *set = &a->chartset;
-    int count = set->chart_count;
-    if (count < 1) {
-        count = 1;
+    if (set->chart_count < 1) {
+        draw_text_centered(r, SCREEN_W / 2, 240, 2, "CHART COULD NOT BE READ", COL_BAD);
+        draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 60, 2, "B BACK", COL_DIM);
+        return;
     }
+    int count = set->chart_count;
     if (a->chart_index >= count) {
         a->chart_index = count - 1;
     }
@@ -1874,6 +1957,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < 4; i++) {
         a.chart_icon_level[i] = -1;
     }
+    a.chartset_level = -1;
     a.miss_lane = -1;
     a.hit_lane = -1;
 
@@ -2121,13 +2205,23 @@ int main(int argc, char **argv)
                 a.view = VIEW_MENU;
             }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
-                start_level(&a);
+                begin_splash(&a);
             }
             if (a.view == VIEW_DIFFICULTY) {
                 draw_difficulty(&a);
             }
             break;
         }
+
+        case VIEW_SPLASH:
+            if (pressed(a.pad_now.a, a.pad_prev.a) ||
+                now_seconds() - a.splash_started > 1.2) {
+                start_level(&a);
+            }
+            if (a.view == VIEW_SPLASH) {
+                draw_splash(&a);
+            }
+            break;
 
         case VIEW_PLAY: {
             const bb_level *level = current_level(&a);
@@ -2273,7 +2367,7 @@ int main(int argc, char **argv)
                 running = 0;
             }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
-                start_level(&a);
+                begin_splash(&a);
             }
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 resume_menu_music(&a);
@@ -2300,6 +2394,9 @@ int main(int argc, char **argv)
         if (a.chart_icons[i]) {
             SDL_DestroyTexture(a.chart_icons[i]);
         }
+    }
+    if (a.splash_art) {
+        SDL_DestroyTexture(a.splash_art);
     }
     audio_unload();
     if (a.pad) {
