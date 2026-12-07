@@ -129,6 +129,49 @@ static int top_offset(int scale)
     return offset;
 }
 
+/* Ink bounds of a string: `left` is the first covered pixel column relative to
+ * the pen origin, the return value is the ink width. The bitmap font this
+ * replaced put its first pixel column at x, so every measurement here is ink
+ * and not advance width, which keeps left alignment, centring and the right
+ * aligned HUD numbers sitting exactly where the old glyphs did. */
+static int ink_bounds(const char *text, int scale, int *left)
+{
+    float s = scale_for(scale);
+    int pen = 0;
+    int previous = 0;
+    int min_x = 0;
+    int max_x = 0;
+    int first = 1;
+    for (const unsigned char *cursor = (const unsigned char *)text; *cursor; cursor++) {
+        int codepoint = *cursor;
+        if (previous) {
+            pen += (int)floorf((float)stbtt_GetCodepointKernAdvance(&g_font, previous, codepoint) * s + 0.5f);
+        }
+        int x0, y0, x1, y1;
+        stbtt_GetCodepointBitmapBox(&g_font, codepoint, s, s, &x0, &y0, &x1, &y1);
+        if (x1 > x0) {
+            if (first) {
+                min_x = pen + x0;
+                max_x = pen + x1;
+                first = 0;
+            } else {
+                if (pen + x0 < min_x) {
+                    min_x = pen + x0;
+                }
+                if (pen + x1 > max_x) {
+                    max_x = pen + x1;
+                }
+            }
+        }
+        int advance, bearing;
+        stbtt_GetCodepointHMetrics(&g_font, codepoint, &advance, &bearing);
+        pen += (int)floorf((float)advance * s + 0.5f);
+        previous = codepoint;
+    }
+    *left = first ? 0 : min_x;
+    return first ? 0 : max_x - min_x;
+}
+
 int bb_text_width(const char *text, int scale)
 {
     if (!text || !*text || scale <= 0) {
@@ -137,19 +180,26 @@ int bb_text_width(const char *text, int scale)
     if (!g_ready) {
         return TEXT_FALLBACK(text, scale);
     }
+    int left = 0;
+    int width = ink_bounds(text, scale, &left);
+    if (width > 0) {
+        return width;
+    }
+
+    /* Blank strings have no ink; fall back to the advance so spacing holds. */
     float s = scale_for(scale);
-    float width = 0.0f;
+    float advance = 0.0f;
     int previous = 0;
     for (const unsigned char *cursor = (const unsigned char *)text; *cursor; cursor++) {
-        int advance, bearing;
+        int step, bearing;
         if (previous) {
-            width += (float)stbtt_GetCodepointKernAdvance(&g_font, previous, *cursor) * s;
+            advance += (float)stbtt_GetCodepointKernAdvance(&g_font, previous, *cursor) * s;
         }
-        stbtt_GetCodepointHMetrics(&g_font, *cursor, &advance, &bearing);
-        width += (float)advance * s;
+        stbtt_GetCodepointHMetrics(&g_font, *cursor, &step, &bearing);
+        advance += (float)step * s;
         previous = *cursor;
     }
-    return (int)ceilf(width);
+    return (int)ceilf(advance);
 }
 
 /* Rasterise a string into a white-on-transparent texture holding `text`. */
@@ -161,7 +211,9 @@ static SDL_Texture *bake(SDL_Renderer *renderer, const char *text, int scale, in
     int ascent = (int)ceilf((float)ascent_units * s);
     int descent = (int)ceilf((float)-descent_units * s);
     int baseline = ascent + TEXT_PAD;
-    int width = bb_text_width(text, scale) + TEXT_PAD * 2;
+    int ink_left = 0;
+    int ink_width = ink_bounds(text, scale, &ink_left);
+    int width = (ink_width > 0 ? ink_width : 1) + TEXT_PAD * 2;
     int height = baseline + descent + TEXT_PAD;
     if (width < 1 || height < 1) {
         return NULL;
@@ -172,7 +224,7 @@ static SDL_Texture *bake(SDL_Renderer *renderer, const char *text, int scale, in
         return NULL;
     }
 
-    int pen = TEXT_PAD;
+    int pen = TEXT_PAD - ink_left;
     int previous = 0;
     for (const unsigned char *cursor = (const unsigned char *)text; *cursor; cursor++) {
         int codepoint = *cursor;
@@ -286,7 +338,7 @@ void bb_text_draw(SDL_Renderer *renderer, int x, int y, int scale, const char *t
 
     SDL_SetTextureColorMod(entry->texture, color.r, color.g, color.b);
     SDL_SetTextureAlphaMod(entry->texture, color.a);
-    SDL_Rect dst = { x, y + top_offset(scale), entry->width, entry->height };
+    SDL_Rect dst = { x - TEXT_PAD, y + top_offset(scale), entry->width, entry->height };
     SDL_RenderCopy(renderer, entry->texture, NULL, &dst);
     SDL_SetTextureColorMod(entry->texture, 255, 255, 255);
     SDL_SetTextureAlphaMod(entry->texture, 255);

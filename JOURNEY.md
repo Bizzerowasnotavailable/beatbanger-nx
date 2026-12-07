@@ -3,6 +3,31 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 5.5: ink-aligned text, splash hold, retail difficulty screen
+
+* **Text spacing**: the renderer measured strings by advance width while the
+  bitmap font it replaced put its first ink column at `x`, so left-aligned text
+  looked indented by its side bearing and centred text drifted right. `text.c`
+  now measures the real ink box (`ink_bounds`) and bakes/paints from it, so the
+  first pixel column sits on `x`, centring uses the visible width and the
+  right-aligned HUD numbers end on their edge. Combined with the 5.4 cap-height
+  offset, text now occupies the same box the bitmap font did.
+* **Splash screen**: the level's `splash.png` is shown full-screen with
+  `LOADING` and the level title, and is now held for 700 ms so it is readable
+  before the chart, sheets and song finish decoding behind it. Levels without
+  art keep the text splash.
+* **Difficulty screen**: recreated from the reference. Centred
+  `SELECT DIFFICULTY` title with the rule and the four-star autoplay hint, three
+  cards for the charts (the selected one wider with a white outline), each with
+  the chart name, five empty rank stars, the difficulty bars, the chart's own
+  `images/*_icon.png`, and `HIGH SCORE` / `MAX COMBO` bars under it (zeros for
+  now, there are no per-chart records yet). Round back button bottom left and
+  the disabled `MODIFIERS` tab bottom right. D-pad left/right or up/down picks a
+  chart, `A` starts, `B` returns.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.5`.
+
+---
+
 ## 2026-12-07 — 5.4: vector text sits on the old baseline again
 
 * **Cause**: the vector face was drawn with `y` at the top of the em box, while

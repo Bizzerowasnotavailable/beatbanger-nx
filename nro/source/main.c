@@ -28,7 +28,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "5.4"
+#define BB_VERSION   "5.5"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -70,6 +70,11 @@ typedef struct {
     /* Circular level portraits for the select carousel, cached by level. */
     SDL_Texture *portraits[3];
     int portrait_index[3];
+
+    /* Chart icons on the difficulty cards, cached by chart. */
+    SDL_Texture *chart_icons[4];
+    int chart_icon_level[4];
+    int chart_icon_chart[4];
     int miss_lane;
     double miss_at;
     int hit_lane;
@@ -287,6 +292,8 @@ static void splash_song(app *a, const bb_level *level)
     draw_text_centered(a->renderer, SCREEN_W / 2, SCREEN_H - 100, 2, "LOADING", COL_TEXT);
     draw_text_centered(a->renderer, SCREEN_W / 2, SCREEN_H - 60, 1, level->title, COL_DIM);
     SDL_RenderPresent(a->renderer);
+    /* Hold the splash long enough to be read; decoding follows behind it. */
+    SDL_Delay(700);
     SDL_DestroyTexture(art);
 }
 
@@ -1266,6 +1273,53 @@ static SDL_Texture *portrait_for(app *a, int level_index)
     return texture;
 }
 
+/* The chart's own icon from the level's images folder (cathy_virgin_icon.png
+ * and friends), cached per chart for the difficulty cards. */
+static SDL_Texture *chart_icon_for(app *a, int chart_index, const char *icon)
+{
+    if (!icon || !icon[0]) {
+        return NULL;
+    }
+    for (int i = 0; i < 4; i++) {
+        if (a->chart_icon_level[i] == a->level_index && a->chart_icon_chart[i] == chart_index) {
+            return a->chart_icons[i];
+        }
+    }
+    const bb_level *level = current_level(a);
+    if (!level) {
+        return NULL;
+    }
+    char path[PATH_MAX_LEN];
+    snprintf(path, sizeof(path), "%s/%s/images/%s", level->root, level->dir, icon);
+    SDL_Texture *texture = IMG_LoadTexture(a->renderer, path);
+    if (!texture) {
+        return NULL;
+    }
+    int slot = chart_index % 4;
+    if (a->chart_icons[slot]) {
+        SDL_DestroyTexture(a->chart_icons[slot]);
+    }
+    a->chart_icons[slot] = texture;
+    a->chart_icon_level[slot] = a->level_index;
+    a->chart_icon_chart[slot] = chart_index;
+    return texture;
+}
+
+static void draw_star_outline(SDL_Renderer *r, int cx, int cy, int radius, SDL_Color color)
+{
+    SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
+    int px[10], py[10];
+    for (int i = 0; i < 10; i++) {
+        float reach = (i % 2 == 0) ? (float)radius : (float)radius * 0.45f;
+        float angle = (float)(-M_PI / 2.0 + i * M_PI / 5.0);
+        px[i] = cx + (int)(cosf(angle) * reach);
+        py[i] = cy + (int)(sinf(angle) * reach);
+    }
+    for (int i = 0; i < 10; i++) {
+        SDL_RenderDrawLine(r, px[i], py[i], px[(i + 1) % 10], py[(i + 1) % 10]);
+    }
+}
+
 static void fill_disc(SDL_Renderer *r, int cx, int cy, int radius, SDL_Color color)
 {
     for (int y = -radius; y <= radius; y++) {
@@ -1454,41 +1508,107 @@ static void draw_menu(app *a)
 static void draw_difficulty(app *a)
 {
     SDL_Renderer *r = a->renderer;
-    fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
-    const bb_level *level = current_level(a);
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 6, 6, 8, 255 });
 
-    char names[4][48];
-    int count = split_chart_names(level, names, 4);
+    const bb_chartset *set = &a->chartset;
+    int count = set->chart_count;
     if (count < 1) {
         count = 1;
-        snprintf(names[0], sizeof(names[0]), "DEFAULT");
+    }
+    if (a->chart_index >= count) {
+        a->chart_index = count - 1;
+    }
+    if (a->chart_index < 0) {
+        a->chart_index = 0;
     }
 
-    draw_text(r, 60, 56, 3, level ? level->title : "", COL_TEXT);
-    char buffer[160];
-    snprintf(buffer, sizeof(buffer), "%s   %d BPM   %d NOTES", level ? level->character : "",
-             level ? (int)(level->bpm + 0.5) : 0, level ? level->note_count : 0);
-    draw_text(r, 60, 100, 1, buffer, COL_DIM);
-    if (level && level->song && level->song[0]) {
-        draw_text(r, 60, 116, 1, level->song, COL_DIM);
-    }
-    if (level && level->dir && level->dir[0]) {
-        draw_text(r, 60, 130, 1, level->dir, COL_DIM);
-    }
-    draw_text(r, 60, 170, 2, "SELECT DIFFICULTY", COL_DIM);
+    /* Title block. */
+    draw_text_centered(r, SCREEN_W / 2, 62, 6, "SELECT DIFFICULTY", COL_TEXT);
+    fill(r, SCREEN_W / 2 - 320, 146, 640, 2, (SDL_Color){ 90, 90, 100, 255 });
+    draw_text_centered(r, SCREEN_W / 2, 222, 1, "BEAT THE LEVEL WITH AT LEAST 4",
+                      (SDL_Color){ 130, 130, 140, 255 });
+    draw_text_centered(r, SCREEN_W / 2, 240, 1, "STARS TO UNLOCK AUTOPLAY",
+                      (SDL_Color){ 130, 130, 140, 255 });
 
-    for (int i = 0; i < count && i < 6; i++) {
-        int y = 220 + i * 56;
-        if (i == a->chart_index) {
-            fill(r, 40, y - 12, SCREEN_W - 80, 50, (SDL_Color){ 22, 46, 34, 255 });
-            draw_text(r, 60, y, 2, ">", COL_GOOD);
+    /* Cards: the selected one is wider and outlined, as in the retail screen. */
+    int cards = count > 3 ? 3 : count;
+    int widths[3];
+    int xs[3];
+    int total = 0;
+    for (int i = 0; i < cards; i++) {
+        widths[i] = i == a->chart_index ? 336 : 252;
+        total += widths[i];
+    }
+    total += 54 * (cards - 1);
+    int cursor_x = (SCREEN_W - total) / 2;
+    for (int i = 0; i < cards; i++) {
+        xs[i] = cursor_x;
+        cursor_x += widths[i] + 54;
+    }
+
+    int card_y = 320, card_h = 106;
+    for (int i = 0; i < cards; i++) {
+        int x = xs[i];
+        int w = widths[i];
+        int selected = i == a->chart_index;
+        int y = selected ? card_y - 6 : card_y;
+        int h = selected ? card_h + 12 : card_h;
+
+        fill(r, x, y, w, h, (SDL_Color){ 22, 22, 27, 235 });
+        SDL_Color border = selected ? COL_TEXT : (SDL_Color){ 55, 55, 65, 255 };
+        fill(r, x, y, w, 2, border);
+        fill(r, x, y + h - 2, w, 2, border);
+        fill(r, x, y, 2, h, border);
+        fill(r, x + w - 2, y, 2, h, border);
+
+        const char *name = set->charts[i].name ? set->charts[i].name : "DEFAULT";
+        draw_text(r, x + 20, y + 18, 2, name, selected ? COL_TEXT : (SDL_Color){ 200, 200, 210, 255 });
+
+        /* Five empty rank stars. */
+        for (int star = 0; star < 5; star++) {
+            draw_star_outline(r, x + 32 + star * 26, y + 68, 10, (SDL_Color){ 150, 140, 118, 255 });
         }
-        draw_text(r, 100, y, 2, names[i], i == a->chart_index ? COL_TEXT : COL_DIM);
+
+        /* Difficulty bars in the card corner, and the character's own icon. */
+        static const SDL_Color bars[4] = {
+            { 70, 120, 220, 255 }, { 70, 120, 220, 255 }, { 224, 150, 40, 255 }, { 210, 70, 60, 255 },
+        };
+        for (int b = 0; b < 4; b++) {
+            fill(r, x + w - 52 + b * 9, y + 12, 5, 10 + b * 5, bars[b]);
+        }
+        SDL_Texture *icon = chart_icon_for(a, i, set->charts[i].icon);
+        if (icon) {
+            if (!selected) {
+                SDL_SetTextureColorMod(icon, 150, 150, 160);
+            }
+            SDL_Rect dst = { x + w - 82, y + 40, 56, 56 };
+            SDL_RenderCopy(r, icon, NULL, &dst);
+            SDL_SetTextureColorMod(icon, 255, 255, 255);
+        }
+
+        /* High score and max combo bars under the card. */
+        SDL_Color score_bg = selected ? (SDL_Color){ 186, 126, 34, 255 } : (SDL_Color){ 84, 62, 30, 255 };
+        SDL_Color combo_bg = selected ? (SDL_Color){ 128, 84, 26, 255 } : (SDL_Color){ 70, 54, 28, 255 };
+        SDL_Color label_color = selected ? COL_TEXT : (SDL_Color){ 170, 150, 120, 255 };
+        SDL_Color value_color = selected ? COL_TEXT : (SDL_Color){ 150, 132, 106, 255 };
+
+        int stat_y = y + h + 8;
+        fill(r, x, stat_y, w, 30, score_bg);
+        draw_text(r, x + 16, stat_y + 6, 2, "HIGH SCORE", label_color);
+        draw_text(r, x + w - 16 - text_width("000000", 2), stat_y + 6, 2, "000000", value_color);
+
+        fill(r, x, stat_y + 34, w, 30, combo_bg);
+        draw_text(r, x + 16, stat_y + 40, 2, "MAX COMBO", label_color);
+        draw_text(r, x + w - 16 - text_width("x0", 2), stat_y + 40, 2, "x0", value_color);
     }
 
-    draw_text(r, 60, SCREEN_H - 72, 1, a->scroll_side ? "NOTE SCROLL: SIDEWAYS (OPTIONS)" : "NOTE SCROLL: DOWN (OPTIONS)",
-              COL_DIM);
-    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A PLAY   B BACK", COL_TEXT);
+    /* Round back button and the (still disabled) modifiers tab. */
+    fill_disc(r, 78, 668, 26, (SDL_Color){ 58, 58, 70, 255 });
+    draw_chevron(r, 64, 656, -1, COL_TEXT);
+
+    draw_text(r, SCREEN_W - 92 - text_width("MODIFIERS", 3), 638, 3, "MODIFIERS",
+              (SDL_Color){ 130, 130, 140, 255 });
+    draw_chevron(r, 1206, 646, 1, COL_TEXT);
 }
 
 typedef struct {
@@ -1751,6 +1871,9 @@ int main(int argc, char **argv)
     for (int i = 0; i < 3; i++) {
         a.portrait_index[i] = -1;
     }
+    for (int i = 0; i < 4; i++) {
+        a.chart_icon_level[i] = -1;
+    }
     a.miss_lane = -1;
     a.hit_lane = -1;
 
@@ -1988,6 +2111,12 @@ int main(int argc, char **argv)
             if (pressed(a.pad_now.down, a.pad_prev.down) && a.chart_index + 1 < charts) {
                 a.chart_index++;
             }
+            if (pressed(a.pad_now.left, a.pad_prev.left) && a.chart_index > 0) {
+                a.chart_index--;
+            }
+            if (pressed(a.pad_now.right, a.pad_prev.right) && a.chart_index + 1 < charts) {
+                a.chart_index++;
+            }
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 a.view = VIEW_MENU;
             }
@@ -2165,6 +2294,11 @@ int main(int argc, char **argv)
     for (int i = 0; i < 3; i++) {
         if (a.portraits[i]) {
             SDL_DestroyTexture(a.portraits[i]);
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        if (a.chart_icons[i]) {
+            SDL_DestroyTexture(a.chart_icons[i]);
         }
     }
     audio_unload();
