@@ -21,7 +21,7 @@ INCLUDES    := ../engine/include
 
 APP_TITLE   := Beat Banger NX
 APP_AUTHOR  := beatbanger-nx contributors
-APP_VERSION := 0.1.0
+APP_VERSION := 0.1.8
 
 # No icon: this repository ships no game art and no third party artwork.
 NO_ICON     := 1
@@ -37,7 +37,7 @@ LDFLAGS = -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*
 
 # SDL2's Switch backend drives the display through EGL + the nouveau GLES2
 # driver, so those libraries must follow -lSDL2.
-LIBS    := -lSDL2 -lEGL -lglapi -ldrm_nouveau -lstdc++ -lm -lnx
+LIBS    := -lSDL2_image -ljpeg -lwebp -lSDL2 -lEGL -lglapi -ldrm_nouveau -lpng -lz -lstdc++ -lm -lnx
 
 LIBDIRS := $(PORTLIBS) $(LIBNX)
 

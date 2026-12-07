@@ -18,6 +18,9 @@
 
 #include "bb.h"
 #include "audio.h"
+#include "sprites.h"
+
+#include <SDL2/SDL_image.h>
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
@@ -40,6 +43,8 @@ typedef struct {
     bb_arena play_arena; /* one run: chart json + notes */
     bb_install install;
     bb_chartset chartset;
+    bb_sprites sprites;
+    char sprite_status[192];
     bb_state state;
     uint8_t *judged;
 
@@ -114,7 +119,7 @@ static void log_open(void)
     }
     fclose(handle);
     g_log_ready = 1;
-    blog("beatbanger-nx 0.1.6");
+    blog("beatbanger-nx 0.1.8");
 }
 
 /* ------------------------------------------------------------------ util */
@@ -405,6 +410,14 @@ static void start_level(app *a)
     }
     default_palette(&a->chartset);
 
+    bb_sprites_unload(&a->sprites);
+    char level_dir[PATH_MAX_LEN];
+    snprintf(level_dir, sizeof(level_dir), "%s/%s", level->root, level->dir);
+    int loops = bb_sprites_load(&a->sprites, &a->play_arena, a->renderer, level_dir);
+    blog("sprites: loops=%d camera=%d bg=%d dir=%s", loops, a->sprites.keyframes.camera_count,
+         a->sprites.keyframes.background_count, level_dir);
+    a->sprite_status[0] = '\0';
+
     bb_chart *chart = &a->chartset.charts[a->chart_index];
     a->judged = (uint8_t *)bb_alloc(&a->play_arena, (size_t)chart->note_count + 1);
     if (!a->judged) {
@@ -500,6 +513,12 @@ static void draw_play(app *a)
 
     const bb_level *level = current_level(a);
     bb_chart *chart = &a->chartset.charts[a->chart_index];
+
+    bb_sprites_draw(&a->sprites, r, a->song_time, level ? level->bpm : 0.0, SCREEN_W, SCREEN_H);
+    if (strcmp(a->sprite_status, a->sprites.status) != 0) {
+        snprintf(a->sprite_status, sizeof(a->sprite_status), "%s", a->sprites.status);
+        blog("sheet: %s", a->sprite_status);
+    }
 
     const int lane_w = 118;
     const int lane_gap = 18;
@@ -785,6 +804,9 @@ int main(int argc, char **argv)
         return 1;
     }
     blog("video ok: %s", SDL_GetCurrentVideoDriver());
+    if ((IMG_Init(IMG_INIT_PNG) & IMG_INIT_PNG) == 0) {
+        blog("SDL_image png init failed: %s", IMG_GetError());
+    }
     SDL_RenderSetLogicalSize(a.renderer, SCREEN_W, SCREEN_H);
 
     bb_arena_init(&a.arena, 16u << 20);
@@ -810,11 +832,25 @@ int main(int argc, char **argv)
     if (a.view == VIEW_MENU) {
         FILE *probe = fopen("sdmc:/switch/beatbanger-nx.selftest", "rb");
         if (probe) {
+            char wanted[64] = { 0 };
+            if (fgets(wanted, sizeof(wanted), probe)) {
+                size_t len = strlen(wanted);
+                while (len > 0 && (wanted[len - 1] == '\n' || wanted[len - 1] == '\r')) {
+                    wanted[--len] = '\0';
+                }
+            }
             fclose(probe);
             a.selftest = 1;
-            blog("selftest on");
+            blog("selftest on%s%s", wanted[0] ? " level=" : "", wanted);
+            if (wanted[0]) {
+                for (int i = 0; i < a.install.level_count; i++) {
+                    if (strcmp(a.install.levels[i].id, wanted) == 0) {
+                        a.level_index = i;
+                        break;
+                    }
+                }
+            }
             if (a.install.level_count > 0) {
-                a.level_index = 0;
                 start_level(&a);
             }
         }
@@ -944,6 +980,7 @@ int main(int argc, char **argv)
     SDL_DestroyWindow(a.window);
     SDL_Quit();
     blog("exit");
+    bb_sprites_unload(&a.sprites);
     audio_unload();
     bb_arena_destroy(&a.arena);
     bb_arena_destroy(&a.play_arena);

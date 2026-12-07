@@ -8,6 +8,79 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — 0.1.8: sprites and camera from keyframes.cfg
+
+First picture: the play view is no longer flat rectangles over a dark
+background. No game art is in the repo; everything below is read from the
+user's own install at runtime.
+
+### Engine
+
+`engine/src/bb_keyframes.c` reads `config/keyframes.cfg` into three tracks and
+handles both schemas the game ships:
+
+* modern objects (`{timestamp, animations:{normal:file}, sheet_data:{h,v,total}}`,
+  camera keys with `Vector2(...)` positions/scales)
+* legacy arrays (`loops: [[0,"base.png"]]`, parallel `loop_data`, and
+  `background: [[t, file, repeat]]`)
+
+Camera keys are sorted, clamped at both ends and smoothstep-interpolated;
+`bb_keyframes_frame` steps one sheet frame per beat at the level BPM.
+
+### Front end
+
+`nro/source/sprites.c` draws the background layer (when a level has one), then
+the active sheet frame under the camera transform, then dims the scene so the
+lanes stay readable. Only one sheet (~22 MB as a 2560x2160 texture) is resident
+at a time: the texture is freed and the next one decoded when the loop changes.
+Sheets are 1280x720 frames in a `h`x`v` grid, so a 2x3 sheet is exactly 6 frames
+of full-screen art. `SDL2_image` plus `libpng`, `jpeg` and `webp` are now linked.
+
+### Eden run (selftest marker named `cathy_e1`)
+
+```
+selftest on level=cathy_e1
+sprites: loops=5 camera=7 bg=0 dir=sdmc:/switch/beatbanger/data/bb_vol_1/cathy_e1
+start level=cathy_e1 chart=Virgin notes=279 dur=154.4
+sheet: cathy_e1_headlick.png 2560x2160 grid=2x3 frame=6
+sheet: cathy_foreskin.png 2560x2160 grid=2x3 frame=6     <- loop change at 30.5s
+selftest t=32.1 cursor=54 score=16200 combo=54 acc=100.0
+```
+
+So the parser, the sheet decode, the loop switch and the song clock all agree.
+The selftest marker can now contain a level id (`cathy_e1`); an empty marker
+still autoplays the first level, as before.
+
+### Not done / caveats
+
+* No level in this build has a background track (`background: []`), and
+  `base_level` has no `images/` folder at all: its `base.png` fails to load and
+  the play field falls back to the dark backdrop. That path is exercised and
+  logs a clear error instead of crashing.
+* The picture itself has **not been looked at**: correctness is inferred from
+  the load logs, not from a screenshot. Frame cadence (one frame per beat) and
+  the camera offset sign are best guesses until someone watches it.
+* Background layers, post-processing/shaders, grading parity and the cutscene
+  player are still out of scope.
+
+### Release workflow audit
+
+The workflow had never run, and two things would have failed on the first tag:
+
+* `python3 tools/bbforge.py build` needs a Python the devkitPro image does not
+  ship, and the old fallback ran `apt-get` inside an Arch container. CI now
+  calls `make -C nro` directly and does not need Python at all.
+* `git` was not installed before `actions/checkout`, and the portlib install
+  ended in `|| true`, so a missing portlib would only fail at link time. The
+  job now installs `git`, `make` and the portlibs first, and verifies each with
+  `pacman -Q` (plus `switch-sdl2_image`, `libpng`, `jpeg`, `webp` for the new
+  renderer).
+
+Still unproven: the workflow has not been run (no tag yet), and the container's
+portlib set is assumed to match this machine's.
+
+---
+
 ## 2026-12-07 — 0.1.7: first release, and a Rust spike that argues for C
 
 No engine changes in this entry: the runtime is still 0.1.6.

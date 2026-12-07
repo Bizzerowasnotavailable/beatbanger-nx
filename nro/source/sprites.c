@@ -1,0 +1,189 @@
+/* Backgrounds, camera and sprite sheets for the play view. */
+#include "sprites.h"
+
+#include <SDL2/SDL_image.h>
+#include <stdio.h>
+#include <string.h>
+
+static SDL_Texture *open_texture(SDL_Renderer *renderer, const char *path)
+{
+    if (!path || !path[0]) {
+        return NULL;
+    }
+    return IMG_LoadTexture(renderer, path);
+}
+
+int bb_sprites_load(bb_sprites *sprites, bb_arena *arena, SDL_Renderer *renderer, const char *level_dir)
+{
+    (void)renderer;
+    memset(sprites, 0, sizeof(*sprites));
+    sprites->loop_index = -1;
+    sprites->background_index = -1;
+
+    snprintf(sprites->image_dir, sizeof(sprites->image_dir), "%s/images", level_dir);
+
+    char path[BB_SPRITE_PATH];
+    snprintf(path, sizeof(path), "%s/config/keyframes.cfg", level_dir);
+    int loops = bb_keyframes_load(arena, path, &sprites->keyframes);
+    sprites->loaded = loops >= 0;
+    return loops;
+}
+
+void bb_sprites_unload(bb_sprites *sprites)
+{
+    if (sprites->sheet) {
+        SDL_DestroyTexture(sprites->sheet);
+    }
+    if (sprites->background) {
+        SDL_DestroyTexture(sprites->background);
+    }
+    sprites->sheet = NULL;
+    sprites->background = NULL;
+    sprites->loop_index = -1;
+    sprites->background_index = -1;
+    sprites->loaded = 0;
+}
+
+/* Keep the sheet in view: with the camera zoomed in it is larger than the
+ * screen and the offset may pan, but it must never expose the edges. */
+static SDL_Rect cover_rect(int width, int height, float scale_x, float scale_y, float offset_x, float offset_y)
+{
+    if (scale_x < 1.0f) {
+        scale_x = 1.0f;
+    }
+    if (scale_y < 1.0f) {
+        scale_y = 1.0f;
+    }
+    SDL_Rect dst;
+    dst.w = (int)(width * scale_x);
+    dst.h = (int)(height * scale_y);
+    dst.x = (width - dst.w) / 2 + (int)offset_x;
+    dst.y = (height - dst.h) / 2 + (int)offset_y;
+    if (dst.w > width) {
+        if (dst.x > 0) {
+            dst.x = 0;
+        }
+        if (dst.x + dst.w < width) {
+            dst.x = width - dst.w;
+        }
+    } else {
+        dst.x = (width - dst.w) / 2;
+    }
+    if (dst.h > height) {
+        if (dst.y > 0) {
+            dst.y = 0;
+        }
+        if (dst.y + dst.h < height) {
+            dst.y = height - dst.h;
+        }
+    } else {
+        dst.y = (height - dst.h) / 2;
+    }
+    return dst;
+}
+
+static void draw_background(bb_sprites *sprites, SDL_Renderer *renderer, int width, int height)
+{
+    if (sprites->background) {
+        SDL_Rect dst = cover_rect(width, height, 1.0f, 1.0f, 0.0f, 0.0f);
+        SDL_RenderCopy(renderer, sprites->background, NULL, &dst);
+    }
+}
+
+static void draw_sheet(bb_sprites *sprites, SDL_Renderer *renderer, const bb_kf_loop *loop, double song_time,
+                       double bpm, int width, int height)
+{
+    int texture_w = 0;
+    int texture_h = 0;
+    if (!sprites->sheet || SDL_QueryTexture(sprites->sheet, NULL, NULL, &texture_w, &texture_h) != 0) {
+        return;
+    }
+    int cols = sprites->sheet_cols > 0 ? sprites->sheet_cols : 1;
+    int rows = sprites->sheet_rows > 0 ? sprites->sheet_rows : 1;
+    int total = sprites->sheet_total > 0 ? sprites->sheet_total : cols * rows;
+
+    int frame = bb_keyframes_frame(loop, song_time, bpm);
+    if (frame >= total) {
+        frame = total - 1;
+    }
+    int col = frame % cols;
+    int row = frame / cols;
+    if (row >= rows) {
+        row = rows - 1;
+    }
+
+    SDL_Rect src;
+    src.x = col * (texture_w / cols);
+    src.y = row * (texture_h / rows);
+    src.w = texture_w / cols;
+    src.h = texture_h / rows;
+
+    float cam_x, cam_y, scale_x, scale_y;
+    bb_keyframes_camera_at(&sprites->keyframes, song_time, &cam_x, &cam_y, &scale_x, &scale_y);
+    SDL_Rect dst = cover_rect(width, height, scale_x, scale_y, cam_x, cam_y);
+    SDL_RenderCopy(renderer, sprites->sheet, &src, &dst);
+}
+
+void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_time, double bpm, int width, int height)
+{
+    if (!sprites->loaded) {
+        return;
+    }
+    if (song_time < 0.0) {
+        song_time = 0.0;
+    }
+
+    const bb_keyframes *kf = &sprites->keyframes;
+
+    int background = bb_keyframes_background_index(kf, song_time);
+    if (background != sprites->background_index) {
+        if (sprites->background) {
+            SDL_DestroyTexture(sprites->background);
+            sprites->background = NULL;
+        }
+        sprites->background_index = background;
+        if (background >= 0) {
+            char path[BB_SPRITE_PATH];
+            snprintf(path, sizeof(path), "%s/%s", sprites->image_dir, kf->background[background].file);
+            sprites->background = open_texture(renderer, path);
+        }
+    }
+    draw_background(sprites, renderer, width, height);
+
+    int loop = bb_keyframes_loop_index(kf, song_time);
+    if (loop != sprites->loop_index) {
+        if (sprites->sheet) {
+            SDL_DestroyTexture(sprites->sheet);
+            sprites->sheet = NULL;
+        }
+        sprites->loop_index = loop;
+        if (loop >= 0) {
+            const bb_kf_loop *entry = &kf->loops[loop];
+            char path[BB_SPRITE_PATH];
+            snprintf(path, sizeof(path), "%s/%s", sprites->image_dir, entry->file);
+            sprites->sheet = open_texture(renderer, path);
+            sprites->sheet_cols = entry->cols;
+            sprites->sheet_rows = entry->rows;
+            sprites->sheet_total = entry->total;
+            int texture_w = 0;
+            int texture_h = 0;
+            if (sprites->sheet && SDL_QueryTexture(sprites->sheet, NULL, NULL, &texture_w, &texture_h) == 0) {
+                snprintf(sprites->status, sizeof(sprites->status), "%s %dx%d grid=%dx%d frame=%d", entry->file,
+                         texture_w, texture_h, entry->cols, entry->rows, entry->total);
+            } else {
+                snprintf(sprites->status, sizeof(sprites->status), "%s LOAD FAILED: %s", entry->file,
+                         IMG_GetError());
+            }
+        }
+    }
+    if (loop >= 0) {
+        draw_sheet(sprites, renderer, &kf->loops[loop], song_time, bpm, width, height);
+    }
+
+    /* Dim the scene so the lanes and arrows keep their contrast. */
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, 70);
+    SDL_Rect shade = { 0, 0, width, height };
+    SDL_RenderFillRect(renderer, &shade);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
