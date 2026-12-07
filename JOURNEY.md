@@ -8,6 +8,59 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — 0.1.5: boot reaches the menu, play loop verified end to end
+
+Every earlier build showed **STARTUP CHECK FAILED** with an empty message, even
+though the scan succeeded with 12 levels. The scan was not the problem.
+
+### Root cause
+
+`VIEW_ERROR` is 0, so a zeroed `app` starts on the error screen. `scan_install()`
+called `try_manifest()` and then tested `a->view == VIEW_ERROR` to detect a failed
+verification — but on a first boot the view had not been set yet, so a successful
+scan was mistaken for a manifest failure and returned before
+`a->view = VIEW_MENU`.
+
+The dead end is now impossible: `try_manifest()` returns `0`/`-1` and the caller
+checks that value, never the view sentinel.
+
+### Verified in Eden (screenshots taken of the game window)
+
+```
+[     0] beatbanger-nx 0.1.5
+[  1207] after scan: view=1 err='' levels=12
+[  1214] joysticks=8
+
+[  1155] selftest on
+[  1162] start level=base_level chart=Primary notes=81 dur=91.1
+[  1244] selftest t=0.1 cursor=1 score=200 combo=1 acc=75.0
+[ 91683] selftest t=90.5 cursor=81 score=24200 combo=81 acc=99.7
+[ 92234] selftest results score=24200 combo=81 acc=99.7 quit_in=6s
+```
+
+* Level menu renders all 12 levels with chart and note counts, unverified mode.
+* Play screen: four lanes, notes falling into receptors, score, combo,
+  accuracy, judgement counts, health bar.
+* Results screen: `CLEARED`, score, accuracy, max combo, `P 80 G 1 ...` counts.
+* Input enumeration reports 8 `Switch Controller` slots and the front end opens
+the first one.
+
+### Added
+
+* File-gated self test: when `sdmc:/switch/beatbanger-nx.selftest` exists the NRO
+autoplays the first level, logs score every 2 s and leaves the results screen
+six seconds after the chart ends. It exists so the play loop can be checked on
+a machine where nothing can press buttons; delete the file to boot normally.
+* Boot diagnostics kept: joystick enumeration and every pad edge are in the log.
+
+### Still missing
+
+No audio. The chart clock runs and the notes are judged, but the song is not
+decoded yet, so the level is silent. That is the next milestone, not a
+regression.
+
+---
+
 ## 2026-12-07 — 0.1.4: scoped discovery, and the four bugs that stopped the boot
 
 The NRO now reads **one folder only**, `sdmc:/switch/beatbanger/`. No walk of

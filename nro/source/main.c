@@ -58,6 +58,12 @@ typedef struct {
 
     pad_state pad_now;
     pad_state pad_prev;
+
+    /* File-gated self test: sdmc:/switch/beatbanger-nx.selftest autoplays the
+     * first level so the play loop can be checked without input hardware. */
+    int selftest;
+    double selftest_log;
+    double selftest_quit;
 } app;
 
 /* ------------------------------------------------------------------ log */
@@ -106,7 +112,7 @@ static void log_open(void)
     }
     fclose(handle);
     g_log_ready = 1;
-    blog("beatbanger-nx 0.1.4");
+    blog("beatbanger-nx 0.1.5");
 }
 
 /* ------------------------------------------------------------------ util */
@@ -265,7 +271,9 @@ static Result mount_sd(void)
     return rc;
 }
 
-static void try_manifest(app *a)
+/* Returns 0 when there is nothing to verify or verification passed, -1 when a
+ * manifest exists but the files do not match (error already shown). */
+static int try_manifest(app *a)
 {
     char candidates[3][PATH_MAX_LEN];
     snprintf(candidates[0], sizeof(candidates[0]), "sdmc:/switch/beatbanger/manifest.json");
@@ -296,7 +304,7 @@ static void try_manifest(app *a)
                      "RE-STAGE OR DELETE THE MANIFEST TO RUN UNVERIFIED",
                      failures, checked + failures);
             a->view = VIEW_ERROR;
-            return;
+            return -1;
         }
         a->install.source = BB_SOURCE_VERIFIED;
         a->install.verified_files = checked;
@@ -305,8 +313,9 @@ static void try_manifest(app *a)
             a->install.engine = manifest.engine;
         }
         blog("manifest ok: %s (%d files)", candidates[i], checked);
-        return;
+        return 0;
     }
+    return 0;
 }
 
 static int scan_install(app *a, int allow_manifest)
@@ -341,11 +350,8 @@ static int scan_install(app *a, int allow_manifest)
         return -1;
     }
 
-    if (allow_manifest) {
-        try_manifest(a);
-        if (a->view == VIEW_ERROR) {
-            return -1;
-        }
+    if (allow_manifest && try_manifest(a) < 0) {
+        return -1;
     }
 
     if (a->install.source != BB_SOURCE_VERIFIED) {
@@ -669,10 +675,24 @@ static void poll_pad(app *a)
     a->pad_prev = a->pad_now;
     memset(&a->pad_now, 0, sizeof(a->pad_now));
 
+    static int enumerated = 0;
+    if (!enumerated) {
+        enumerated = 1;
+        int joysticks = SDL_NumJoysticks();
+        blog("joysticks=%d", joysticks);
+        for (int i = 0; i < joysticks; i++) {
+            blog("  joy %d: '%s' controller=%d", i, SDL_JoystickNameForIndex(i),
+                 SDL_IsGameController(i));
+        }
+    }
+
     if (!a->pad) {
         for (int i = 0; i < SDL_NumJoysticks(); i++) {
             if (SDL_IsGameController(i)) {
                 a->pad = SDL_GameControllerOpen(i);
+                if (a->pad) {
+                    blog("controller opened: %s", SDL_GameControllerName(a->pad));
+                }
                 break;
             }
         }
@@ -687,6 +707,14 @@ static void poll_pad(app *a)
         a->pad_now.x |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_X);
         a->pad_now.y |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_Y);
         a->pad_now.plus |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_START);
+    }
+
+    if ((a->pad_now.up | a->pad_now.down | a->pad_now.left | a->pad_now.right | a->pad_now.a | a->pad_now.b |
+         a->pad_now.x | a->pad_now.y | a->pad_now.plus) &&
+        memcmp(&a->pad_now, &a->pad_prev, sizeof(a->pad_now)) != 0) {
+        blog("pad: up=%d down=%d left=%d right=%d a=%d b=%d x=%d y=%d plus=%d", a->pad_now.up, a->pad_now.down,
+             a->pad_now.left, a->pad_now.right, a->pad_now.a, a->pad_now.b, a->pad_now.x, a->pad_now.y,
+             a->pad_now.plus);
     }
 
     const Uint8 *keys = SDL_GetKeyboardState(NULL);
@@ -749,6 +777,7 @@ int main(int argc, char **argv)
         Result rc = mount_sd();
         blog("mount result=0x%08x", rc);
         scan_install(&a, 1);
+        blog("after scan: view=%d err='%s' levels=%d", (int)a.view, a.error, a.install.level_count);
         if (a.view == VIEW_ERROR && R_FAILED(rc)) {
             snprintf(a.error, sizeof(a.error),
                      "SD CARD NOT READABLE\n"
@@ -757,6 +786,19 @@ int main(int argc, char **argv)
                      "SEE sdmc:/switch/beatbanger-nx.log",
                      rc);
             a.view = VIEW_ERROR;
+        }
+    }
+
+    if (a.view == VIEW_MENU) {
+        FILE *probe = fopen("sdmc:/switch/beatbanger-nx.selftest", "rb");
+        if (probe) {
+            fclose(probe);
+            a.selftest = 1;
+            blog("selftest on");
+            if (a.install.level_count > 0) {
+                a.level_index = 0;
+                start_level(&a);
+            }
         }
     }
 
@@ -808,6 +850,23 @@ int main(int argc, char **argv)
         case VIEW_PLAY: {
             const bb_level *level = current_level(&a);
             a.song_time = now_seconds() - a.song_started - (level ? level->song_offset : 0.0);
+            if (a.selftest && a.song_time >= 0.0) {
+                bb_chart *chart = &a.chartset.charts[a.chart_index];
+                while (a.cursor < chart->note_count && (double)chart->notes[a.cursor].t <= a.song_time) {
+                    int lane = chart->notes[a.cursor].lane & 3;
+                    try_hit(&a, lane);
+                    if (!a.judged[a.cursor]) {
+                        a.judged[a.cursor] = 1;
+                        bb_state_miss(&a.state);
+                    }
+                    a.cursor++;
+                }
+                if (a.song_time >= a.selftest_log) {
+                    blog("selftest t=%.1f cursor=%d score=%d combo=%d acc=%.1f", a.song_time, a.cursor,
+                         a.state.score, a.state.combo, bb_state_accuracy(&a.state) * 100.0);
+                    a.selftest_log = a.song_time + 2.0;
+                }
+            }
             if (a.song_time >= 0.0) {
                 if (pressed(a.pad_now.left, a.pad_prev.left)) {
                     try_hit(&a, 0);
@@ -830,6 +889,14 @@ int main(int argc, char **argv)
         }
 
         case VIEW_RESULTS:
+            if (a.selftest && a.selftest_quit == 0.0) {
+                a.selftest_quit = now_seconds() + 6.0;
+                blog("selftest results score=%d combo=%d acc=%.1f quit_in=6s", a.state.score, a.state.combo,
+                     bb_state_accuracy(&a.state) * 100.0);
+            }
+            if (a.selftest && a.selftest_quit > 0.0 && now_seconds() > a.selftest_quit) {
+                running = 0;
+            }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
                 start_level(&a);
             }
