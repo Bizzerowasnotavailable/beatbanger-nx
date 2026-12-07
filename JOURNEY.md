@@ -3,6 +3,30 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 5.0: pause menu recreated from the retail screen
+
+`+` in play now opens the pause screen from the reference shot instead of the
+centred two-line hint, and every row on it does something.
+
+* **Layout**: the game view stays behind a dark overlay. The left column carries
+  a large `PAUSED` title, the grey `<level> - <chart>` line, a rule, and the
+  five rows, with the highlighted row sitting on a translucent slab. `RESUME`
+  is the row the screen opens on.
+* **Rows**: `RESUME` runs the existing 3-2-1 countdown; `RESTART` abandons the
+  run and reopens the same level and chart; `SETTINGS` opens the OPTIONS screen
+  without resuming, and `B` there returns to the pause screen rather than the
+  main menu; `LEVEL SELECT` drops to the level list; `EXIT TO MENU` goes back to
+  the main menu. Both menu exits swap to the menu loop.
+* **Input**: D-pad moves the highlight, `A` confirms, `+` resumes from anywhere
+  on the screen, `B` backs out the way `RESUME` does. During the countdown `B`
+  cancels and leaves the game paused.
+* **Shared cleanup**: the pause exits and RESTART now go through one
+  `abandon_run()` helper, so the frozen clock, the grey wash, the muffled
+  lowpass and the paused audio device are always released together.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.0`.
+
+---
+
 ## 2026-12-07 — roadmap reworked
 
 * **Menu parity is NOT done**: milestone 9 ("Menu parity: settings, level select,

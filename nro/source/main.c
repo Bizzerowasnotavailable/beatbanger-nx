@@ -27,7 +27,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "4.9"
+#define BB_VERSION   "5.0"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -96,6 +96,8 @@ typedef struct {
     int audio_loaded;
     int paused;
     double pause_started;
+    int pause_index;        /* highlighted row on the pause menu */
+    int options_from_pause; /* SETTINGS opened from the pause menu */
     int unpausing;       /* 3-2-1 resume countdown in progress */
     double unpause_started; /* wall clock when countdown started */
 
@@ -959,22 +961,78 @@ static void draw_play(app *a)
     }
 }
 
+static const char *const PAUSE_ITEMS[] = { "RESUME", "RESTART", "SETTINGS", "LEVEL SELECT",
+                                          "EXIT TO MENU" };
+#define PAUSE_ITEM_COUNT ((int)(sizeof(PAUSE_ITEMS) / sizeof(PAUSE_ITEMS[0])))
+
+static int split_chart_names(const bb_level *level, char names[][48], int max);
+
+/* "Virgin Newbie - Virgin", the grey line under the pause title. */
+static void pause_subtitle(app *a, char *out, size_t size)
+{
+    const bb_level *level = current_level(a);
+    char names[4][48];
+    int count = split_chart_names(level, names, 4);
+    if (level && count > 0 && a->chart_index < count) {
+        snprintf(out, size, "%s - %s", level->title, names[a->chart_index]);
+    } else {
+        snprintf(out, size, "%s", level ? level->title : "");
+    }
+}
+
+/* Leave the run: everything the play loop was holding is released. The menu
+ * loop only comes back for the menu targets; RESTART swaps straight to the
+ * level song once it has been decoded. */
+static void abandon_run(app *a, view_t target)
+{
+    a->paused = 0;
+    a->unpausing = 0;
+    a->frozen = 0;
+    a->sprites.frozen = 0;
+    a->audio_loaded = 0;
+    audio_set_muffled(0);
+    audio_stop();
+    if (target != VIEW_PLAY) {
+        resume_menu_music(a);
+    }
+    a->view = target;
+}
+
 static void draw_pause(app *a)
 {
     SDL_Renderer *r = a->renderer;
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 5, 5, 9, 195 });
-    draw_text_centered(r, SCREEN_W / 2, 268, 6, "PAUSED", COL_TEXT);
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 4, 4, 9, 186 });
+
+    /* Left column as in the retail screen: the title, the level line, then the
+     * list with the highlighted row on a translucent slab. */
+    draw_text(r, 88, 92, 10, "PAUSED", COL_TEXT);
+
+    char subtitle[128];
+    pause_subtitle(a, subtitle, sizeof(subtitle));
+    draw_text(r, 88, 208, 2, subtitle, (SDL_Color){ 172, 172, 184, 255 });
+    fill(r, 88, 242, 372, 2, (SDL_Color){ 96, 96, 112, 255 });
+
+    for (int i = 0; i < PAUSE_ITEM_COUNT; i++) {
+        int y = 300 + i * 54;
+        int selected = i == a->pause_index && !a->unpausing;
+        if (selected) {
+            fill(r, 76, y - 14, 404, 48, (SDL_Color){ 214, 214, 224, 46 });
+        }
+        draw_text(r, 88, y, 5, PAUSE_ITEMS[i],
+                  selected ? COL_TEXT : (SDL_Color){ 150, 150, 164, 255 });
+    }
+
     if (a->unpausing) {
         double elapsed = now_seconds() - a->unpause_started;
         int number = 3 - (int)elapsed;
         if (number > 0) {
             char buf[16];
             snprintf(buf, sizeof(buf), "%d", number);
-            draw_text_centered(r, SCREEN_W / 2, 420, 8, buf, COL_TEXT);
+            draw_text_centered(r, SCREEN_W / 2, 388, 8, buf, COL_TEXT);
         }
     } else {
-        draw_text_centered(r, SCREEN_W / 2, 356, 2, "+ RESUME    B LEVEL LIST", COL_TEXT);
+        draw_text(r, 88, SCREEN_H - 44, 1, "D-PAD SELECT   A CONFIRM   + OR B RESUME", COL_DIM);
     }
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 }
@@ -1583,6 +1641,7 @@ int main(int argc, char **argv)
                     a.view = VIEW_MENU;
                 } else if (a.menu_index == 1) {
                     a.options_index = 0;
+                    a.options_from_pause = 0;
                     a.view = VIEW_OPTIONS;
                 } else if (a.menu_index == MENU_ITEM_COUNT - 1) {
                     running = 0;
@@ -1617,11 +1676,13 @@ int main(int argc, char **argv)
                 } else if (a.options_index == 2) {
                     a.skip_ending = !a.skip_ending;
                 } else {
-                    a.view = VIEW_TITLE;
+                    a.view = a.options_from_pause ? VIEW_PLAY : VIEW_TITLE;
+                    a.options_from_pause = 0;
                 }
             }
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
-                a.view = VIEW_TITLE;
+                a.view = a.options_from_pause ? VIEW_PLAY : VIEW_TITLE;
+                a.options_from_pause = 0;
             }
             if (a.view == VIEW_OPTIONS) {
                 draw_options(&a);
@@ -1697,6 +1758,7 @@ int main(int argc, char **argv)
                 if (!a.paused) {
                     a.paused = 1;
                     a.unpausing = 0;
+                    a.pause_index = 0;
                     a.pause_started = now_seconds();
                     audio_pause();
                     blog("paused at %.2f", a.song_time);
@@ -1727,15 +1789,49 @@ int main(int argc, char **argv)
                         a.unpausing = 0;
                         blog("resume countdown cancelled");
                     }
-                } else if (pressed(a.pad_now.b, a.pad_prev.b)) {
-                    a.paused = 0;
-                    a.frozen = 0;
-                    a.sprites.frozen = 0;
-                    a.audio_loaded = 0;
-                    audio_set_muffled(0);
-                    audio_stop();
-                    resume_menu_music(&a);
-                    a.view = VIEW_MENU;
+                } else {
+                    if (pressed(a.pad_now.up, a.pad_prev.up) && a.pause_index > 0) {
+                        a.pause_index--;
+                    }
+                    if (pressed(a.pad_now.down, a.pad_prev.down) &&
+                        a.pause_index + 1 < PAUSE_ITEM_COUNT) {
+                        a.pause_index++;
+                    }
+                    /* B backs out the same way RESUME does; the list owns the
+                     * navigation now that LEVEL SELECT is a row. */
+                    int confirm = pressed(a.pad_now.a, a.pad_prev.a);
+                    if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                        a.pause_index = 0;
+                        confirm = 1;
+                    }
+                    if (confirm) {
+                        switch (a.pause_index) {
+                        case 0:
+                            a.unpausing = 1;
+                            a.unpause_started = now_seconds();
+                            blog("resume countdown started at t=%.2f", a.song_time);
+                            break;
+                        case 1:
+                            blog("restart %s at t=%.2f", level ? level->id : "?", a.song_time);
+                            abandon_run(&a, VIEW_PLAY);
+                            start_level(&a);
+                            break;
+                        case 2:
+                            a.options_from_pause = 1;
+                            a.options_index = 0;
+                            a.view = VIEW_OPTIONS;
+                            blog("options from pause");
+                            break;
+                        case 3:
+                            blog("level select from pause");
+                            abandon_run(&a, VIEW_MENU);
+                            break;
+                        default:
+                            blog("exit to main menu from pause");
+                            abandon_run(&a, VIEW_TITLE);
+                            break;
+                        }
+                    }
                 }
             } else {
                 if (a.ending) {
