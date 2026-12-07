@@ -1,0 +1,38 @@
+# --- Game data: never commit. You must own your own copy. -------------------
+/Beat Banger*/
+/Beat Banger [Build 26528234]/
+*.pck
+*.pck.bak
+*.gdc
+sd/
+/out/
+/staging/
+
+# --- Build output -----------------------------------------------------------
+/build/
+*.o
+*.elf
+*.nro
+*.nso
+*.nacp
+*.nsp
+*.kip
+*.a
+*.d
+
+# --- Tooling ----------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+
+# --- Editor / OS ------------------------------------------------------------
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# --- Freebuff ---------------------------------------------------------------
+.freebuff/
