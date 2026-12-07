@@ -21,13 +21,14 @@
 #include "media.h"
 #include "playview.h"
 #include "sprites.h"
+#include "text.h"
 #include "video.h"
 
 #include <SDL2/SDL_image.h>
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "5.0"
+#define BB_VERSION   "5.1"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -191,39 +192,12 @@ static void fill(SDL_Renderer *renderer, int x, int y, int w, int h, SDL_Color c
 
 static void draw_text(SDL_Renderer *renderer, int x, int y, int scale, const char *text, SDL_Color color)
 {
-    if (!text || scale <= 0) {
-        return;
-    }
-    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-    SDL_Rect batch[512];
-    int count = 0;
-    for (const char *cursor = text; *cursor; cursor++) {
-        for (int gy = 0; gy < BB_FONT_H; gy++) {
-            for (int gx = 0; gx < BB_FONT_W; gx++) {
-                if (!bb_font_pixel(*cursor, gx, gy)) {
-                    continue;
-                }
-                batch[count].x = x + gx * scale;
-                batch[count].y = y + gy * scale;
-                batch[count].w = scale;
-                batch[count].h = scale;
-                count++;
-                if (count == 512) {
-                    SDL_RenderFillRects(renderer, batch, count);
-                    count = 0;
-                }
-            }
-        }
-        x += (BB_FONT_W + 1) * scale;
-    }
-    if (count > 0) {
-        SDL_RenderFillRects(renderer, batch, count);
-    }
+    bb_text_draw(renderer, x, y, scale, text, color);
 }
 
 static int text_width(const char *text, int scale)
 {
-    return (int)(text ? strlen(text) : 0) * (BB_FONT_W + 1) * scale;
+    return bb_text_width(text, scale);
 }
 
 static void draw_text_centered(SDL_Renderer *renderer, int center_x, int y, int scale, const char *text, SDL_Color color)
@@ -1004,6 +978,19 @@ static void draw_pause(app *a)
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 4, 4, 9, 186 });
 
+    if (a->unpausing) {
+        /* The countdown owns the screen: no title, no level line, no rows. */
+        double elapsed = now_seconds() - a->unpause_started;
+        int number = 3 - (int)elapsed;
+        if (number > 0) {
+            char buf[16];
+            snprintf(buf, sizeof(buf), "%d", number);
+            draw_text_centered(r, SCREEN_W / 2, 268, 12, buf, COL_TEXT);
+        }
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+        return;
+    }
+
     /* Left column as in the retail screen: the title, the level line, then the
      * list with the highlighted row on a translucent slab. */
     draw_text(r, 88, 92, 10, "PAUSED", COL_TEXT);
@@ -1015,7 +1002,7 @@ static void draw_pause(app *a)
 
     for (int i = 0; i < PAUSE_ITEM_COUNT; i++) {
         int y = 300 + i * 54;
-        int selected = i == a->pause_index && !a->unpausing;
+        int selected = i == a->pause_index;
         if (selected) {
             fill(r, 76, y - 14, 404, 48, (SDL_Color){ 214, 214, 224, 46 });
         }
@@ -1023,17 +1010,7 @@ static void draw_pause(app *a)
                   selected ? COL_TEXT : (SDL_Color){ 150, 150, 164, 255 });
     }
 
-    if (a->unpausing) {
-        double elapsed = now_seconds() - a->unpause_started;
-        int number = 3 - (int)elapsed;
-        if (number > 0) {
-            char buf[16];
-            snprintf(buf, sizeof(buf), "%d", number);
-            draw_text_centered(r, SCREEN_W / 2, 388, 8, buf, COL_TEXT);
-        }
-    } else {
-        draw_text(r, 88, SCREEN_H - 44, 1, "D-PAD SELECT   A CONFIRM   + OR B RESUME", COL_DIM);
-    }
+    draw_text(r, 88, SCREEN_H - 44, 1, "D-PAD SELECT   A CONFIRM   + OR B RESUME", COL_DIM);
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 }
 
@@ -1542,6 +1519,11 @@ int main(int argc, char **argv)
         return 1;
     }
     blog("video ok: %s", SDL_GetCurrentVideoDriver());
+    if (bb_text_init(a.renderer) != 0) {
+        blog("text: font failed to load, bitmap fallback in use");
+    } else {
+        blog("text: Roboto Bold ready");
+    }
     if ((IMG_Init(IMG_INIT_PNG) & IMG_INIT_PNG) == 0) {
         blog("SDL_image png init failed: %s", IMG_GetError());
     }
@@ -1921,6 +1903,7 @@ int main(int argc, char **argv)
     if (a.pad) {
         SDL_GameControllerClose(a.pad);
     }
+    bb_text_shutdown();
     SDL_DestroyRenderer(a.renderer);
     SDL_DestroyWindow(a.window);
     SDL_Quit();

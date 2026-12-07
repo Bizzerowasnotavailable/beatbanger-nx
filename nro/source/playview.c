@@ -8,6 +8,8 @@
  */
 #include "playview.h"
 
+#include "text.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -172,39 +174,12 @@ static void fill_star(SDL_Renderer *renderer, int cx, int cy, int outer, int inn
 
 static void pv_text(SDL_Renderer *renderer, int x, int y, int scale, const char *text, SDL_Color color)
 {
-    if (!text || scale <= 0) {
-        return;
-    }
-    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-    SDL_Rect batch[256];
-    int count = 0;
-    for (const char *cursor = text; *cursor; cursor++) {
-        for (int gy = 0; gy < BB_FONT_H; gy++) {
-            for (int gx = 0; gx < BB_FONT_W; gx++) {
-                if (!bb_font_pixel(*cursor, gx, gy)) {
-                    continue;
-                }
-                batch[count].x = x + gx * scale;
-                batch[count].y = y + gy * scale;
-                batch[count].w = scale;
-                batch[count].h = scale;
-                count++;
-                if (count == 256) {
-                    SDL_RenderFillRects(renderer, batch, count);
-                    count = 0;
-                }
-            }
-        }
-        x += (BB_FONT_W + 1) * scale;
-    }
-    if (count > 0) {
-        SDL_RenderFillRects(renderer, batch, count);
-    }
+    bb_text_draw(renderer, x, y, scale, text, color);
 }
 
 static int pv_text_width(const char *text, int scale)
 {
-    return (int)(text ? strlen(text) : 0) * (BB_FONT_W + 1) * scale;
+    return bb_text_width(text, scale);
 }
 
 static void pv_text_centered(SDL_Renderer *renderer, int cx, int y, int scale, const char *text, SDL_Color color)

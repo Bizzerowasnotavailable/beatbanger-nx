@@ -3,6 +3,32 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 5.1: vector text, and a quieter resume countdown
+
+* **Font**: the 5x7 bitmap face is no longer what the UI draws. A printable
+  ASCII subset of **Roboto Bold** (Apache 2.0, 12 KB) is embedded in the NRO and
+  rasterised with **stb_truetype**, so menus, the pause screen, the HUD and the
+  judgement words are smooth at every size instead of blocky furniture.
+* **`nro/source/text.c` / `text.h`** (new): renders each string once into a
+  white coverage texture and caches the last 96 strings. Colour is applied with
+  SDL texture modulation, so one cache entry serves every colour, and dynamic
+  strings like the score only re-bake when they change.
+* **Scale mapping**: one old font unit is `11.5` px, which keeps the cap height
+  of the bitmap cell, so the existing layouts and their spacing still line up.
+  `draw_text`/`text_width` in `main.c` and `pv_text`/`pv_text_width` in
+  `playview.c` now forward to the new module.
+* **Fallback**: if the embedded face cannot be parsed, the module draws with the
+  engine's bitmap font, so text never disappears.
+* **Assets**: `fonts/Roboto-Bold-ASCII.ttf` plus `FONT-LICENSE.txt` are in the
+  repository; `nro/source/bbfont_data.c` is the generated C array and
+  `tools/make_font_data.py` rebuilds it. `stb_truetype.h` is vendored next to
+  the existing `stb_vorbis`.
+* **Countdown**: the 3-2-1 resume countdown now hides the pause title, level
+  line and rows entirely instead of showing them behind the number.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.1`.
+
+---
+
 ## 2026-12-07 — 5.0: pause menu recreated from the retail screen
 
 `+` in play now opens the pause screen from the reference shot instead of the
