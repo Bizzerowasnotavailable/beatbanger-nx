@@ -771,6 +771,7 @@ static void draw_play(app *a)
             return;
         }
         video_audio_decode_to(video_time);
+        blog("ending draw: video_time=%.3f", video_time);
         video_draw(r, SCREEN_W, SCREEN_H);
         draw_text_centered(r, SCREEN_W / 2, 22, 1, "ENDING", COL_DIM);
         return;

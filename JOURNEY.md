@@ -22,11 +22,13 @@ audio instead of the sprite-loop approximation, matching the original game.
   little-endian, which matches FFmpeg output byte-for-byte.
 * **Audio fix**: `decode_next_frame()` was discarding all non-video packets
   (including Vorbis audio packets) from the demuxer, so `video_audio_decode_to()`
-  had nothing to decode. Audio packets are now queued in a small linked list
-  and fed to the Vorbis decoder, with PCM resampled via `SDL_AudioStream` to
-  48 kHz stereo S16 and queued to an SDL audio device with `SDL_QueueAudio`.
-  `video_audio_decode_to()` advances audio in lockstep with video time;
-  `video_audio_start()`/`video_audio_stop()` control playback during the ending.
+  had nothing to decode. Audio packets are now queued in a linked list and fed
+  to the Vorbis decoder. Frames whose PTS exceeds the current time are held
+  (not discarded) so audio isn't lost when the video decode loop reads ahead.
+  PCM is resampled via `SDL_AudioStream` to 48 kHz stereo S16 and queued to an
+  SDL audio device with `SDL_QueueAudio`. `video_audio_decode_to()` advances
+  audio in lockstep with video time; `video_audio_start()`/`video_audio_stop()`
+  control playback during the ending.
 * **SKIP TO ENDING**: new OPTIONS toggle. When ON, starting a level jumps
   straight to the last 4 notes of the song — earlier notes are marked judged,
   the clock starts at the 4th-to-last note's timestamp, and play continues to
