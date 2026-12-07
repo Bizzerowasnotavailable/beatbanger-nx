@@ -24,6 +24,53 @@
 #include <stdio.h>
 #include <string.h>
 
+/* stdio-backed memory buffer fed to FFmpeg's AVIO layer, because avformat
+ * open_input cannot resolve sdmc: paths on the Switch. */
+typedef struct {
+    const uint8_t *data;
+    size_t size;
+    size_t pos;
+} video_mem_file;
+
+static int video_mem_read(void *opaque, uint8_t *buf, int buf_size)
+{
+    video_mem_file *mf = (video_mem_file *)opaque;
+    if (mf->pos >= mf->size) {
+        return AVERROR_EOF;
+    }
+    int to_read = buf_size;
+    if ((size_t)to_read > mf->size - mf->pos) {
+        to_read = (int)(mf->size - mf->pos);
+    }
+    memcpy(buf, mf->data + mf->pos, (size_t)to_read);
+    mf->pos += (size_t)to_read;
+    return to_read;
+}
+
+static int64_t video_mem_seek(void *opaque, int64_t offset, int whence)
+{
+    video_mem_file *mf = (video_mem_file *)opaque;
+    size_t new_pos;
+    switch (whence) {
+    case SEEK_SET:
+        new_pos = (size_t)offset;
+        break;
+    case SEEK_CUR:
+        new_pos = mf->pos + (size_t)offset;
+        break;
+    case SEEK_END:
+        new_pos = mf->size + (size_t)offset;
+        break;
+    default:
+        return AVERROR(EINVAL);
+    }
+    if (new_pos > mf->size) {
+        new_pos = mf->size;
+    }
+    mf->pos = new_pos;
+    return (int64_t)mf->pos;
+}
+
 static AVFormatContext *g_fmt_ctx = NULL;
 static AVCodecContext *g_codec_ctx = NULL;
 static int g_video_stream = -1;
@@ -42,6 +89,14 @@ static double g_stream_tb = 0.0;
 static int g_frame_index = 0;   /* frames decoded so far */
 static double g_frame_rate = 0.0; /* frames per second, fallback timing */
 static char g_last_error[256];   /* reason for the last failed video_open */
+
+/* File data kept alive for the whole video session: FFmpeg's AVIOContext
+ * reads through the stdio-loaded memory buffer because sdmc: paths are not
+ * resolved by FFmpeg's own IO layer on the Switch. */
+static uint8_t *g_file_data = NULL;
+static size_t g_file_size = 0;
+static video_mem_file g_mem_file;
+static AVIOContext *g_avio_ctx = NULL;
 
 /* Decode the next frame from the demuxer into g_frame. Returns 1 when a
  * frame is available, 0 at end of stream. Sets g_frame_pts to the frame's
@@ -120,10 +175,93 @@ int video_open(const char *path, SDL_Renderer *renderer)
 
     g_renderer = renderer;
 
-    if (avformat_open_input(&g_fmt_ctx, path, NULL, NULL) != 0) {
+    /* Read the whole file into memory with stdio (sdmc: paths work there),
+     * then feed FFmpeg through a memory AVIOContext so avformat_open_input
+     * does not need to resolve sdmc: itself. */
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        snprintf(g_last_error, sizeof(g_last_error), "fopen failed");
+        return -1;
+    }
+    if (fseek(file, 0, SEEK_END) != 0) {
+        fclose(file);
+        snprintf(g_last_error, sizeof(g_last_error), "fseek failed");
+        return -1;
+    }
+    long file_size = ftell(file);
+    if (file_size <= 0) {
+        fclose(file);
+        snprintf(g_last_error, sizeof(g_last_error), "empty file");
+        return -1;
+    }
+    if (fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        snprintf(g_last_error, sizeof(g_last_error), "fseek reset failed");
+        return -1;
+    }
+
+    g_file_data = (uint8_t *)malloc((size_t)file_size);
+    if (!g_file_data) {
+        fclose(file);
+        snprintf(g_last_error, sizeof(g_last_error), "out of memory for %ld bytes", file_size);
+        return -1;
+    }
+    size_t got = fread(g_file_data, 1, (size_t)file_size, file);
+    fclose(file);
+    if (got < (size_t)file_size) {
+        free(g_file_data);
+        g_file_data = NULL;
+        snprintf(g_last_error, sizeof(g_last_error), "short read %zu of %ld", got, file_size);
+        return -1;
+    }
+    g_file_size = (size_t)file_size;
+
+    g_mem_file.data = g_file_data;
+    g_mem_file.size = g_file_size;
+    g_mem_file.pos = 0;
+
+    unsigned char *avio_buffer = (unsigned char *)av_malloc(4096);
+    if (!avio_buffer) {
+        free(g_file_data);
+        g_file_data = NULL;
+        snprintf(g_last_error, sizeof(g_last_error), "avio buffer alloc failed");
+        return -1;
+    }
+
+    g_avio_ctx = avio_alloc_context(avio_buffer, 4096, 0, &g_mem_file,
+                                    video_mem_read, NULL, video_mem_seek);
+    if (!g_avio_ctx) {
+        av_free(avio_buffer);
+        free(g_file_data);
+        g_file_data = NULL;
+        snprintf(g_last_error, sizeof(g_last_error), "avio_alloc_context failed");
+        return -1;
+    }
+
+    g_fmt_ctx = avformat_alloc_context();
+    if (!g_fmt_ctx) {
+        avio_context_free(&g_avio_ctx);
+        g_avio_ctx = NULL;
+        free(g_file_data);
+        g_file_data = NULL;
+        snprintf(g_last_error, sizeof(g_last_error), "avformat_alloc_context failed");
+        return -1;
+    }
+    g_fmt_ctx->pb = g_avio_ctx;
+
+    if (avformat_open_input(&g_fmt_ctx, NULL, NULL, NULL) != 0) {
+        /* avformat_open_input takes ownership of avio on success only; on
+         * failure we free it ourselves. */
+        avformat_free_context(g_fmt_ctx);
+        g_fmt_ctx = NULL;
+        avio_context_free(&g_avio_ctx);
+        g_avio_ctx = NULL;
+        free(g_file_data);
+        g_file_data = NULL;
         snprintf(g_last_error, sizeof(g_last_error), "avformat_open_input failed");
         return -1;
     }
+
     if (avformat_find_stream_info(g_fmt_ctx, NULL) < 0) {
         snprintf(g_last_error, sizeof(g_last_error), "avformat_find_stream_info failed");
         video_close();
@@ -336,4 +474,11 @@ void video_close(void)
     g_texture_h = 0;
     g_renderer = NULL;
     g_last_error[0] = '\0';
+    if (g_file_data) {
+        free(g_file_data);
+        g_file_data = NULL;
+    }
+    g_file_size = 0;
+    memset(&g_mem_file, 0, sizeof(g_mem_file));
+    g_avio_ctx = NULL; /* freed by avformat_close_input via g_fmt_ctx->pb */
 }
