@@ -19,6 +19,19 @@
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
 </p>
 
+## Download
+
+[**Latest release**](https://github.com/Bizzerowasnotavailable/beatbanger-nx/releases/latest) —
+`beatbanger-nx.nro` (6.5 MiB) plus `SHA256SUMS`.
+
+1. Copy `beatbanger-nx.nro` to `sdmc:/switch/beatbanger-nx.nro` on your SD card.
+2. Put **your own** Beat Banger files in `sdmc:/switch/beatbanger/` (shape below).
+3. Launch it from the homebrew menu.
+
+> **Pre-release.** Verified in the Eden Switch emulator, **not on hardware** yet.
+> The download contains no game data, no music and no art: bring your own copy
+> of Beat Banger. Verify the download with `sha256sum -c SHA256SUMS`.
+
 A native, static recompilation-style port of *Beat Banger* for the Nintendo Switch.
 The game logic is reimplemented from scratch in portable C99 (with a Rust tooling
 path planned) and renders at 720p on stock clocks. It does not ship the Godot
@@ -151,5 +164,6 @@ nro/       libnx + SDL2 Switch entry point
 ## Credits
 
 * Beat Banger by Bunfan
-* libnx, devkitPro, SDL2
+* libnx (MIT), devkitPro toolchain, SDL2 (zlib)
 * Vorbis decoding by stb_vorbis (public domain)
+* This repository's own code: MIT, see [LICENSE](LICENSE)
