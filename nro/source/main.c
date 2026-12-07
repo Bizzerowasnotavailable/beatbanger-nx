@@ -27,7 +27,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "4.7"
+#define BB_VERSION   "4.8"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -173,6 +173,7 @@ static const SDL_Color COL_BAD = { 230, 90, 90, 255 };
 static const SDL_Color COL_ORANGE = { 255, 165, 60, 255 };
 
 static void compute_volumes(app *a);
+static int volume_sort_index(const char *pack);
 
 static double now_seconds(void)
 {
@@ -432,13 +433,21 @@ static void compute_volumes(app *a)
         return;
     }
 
+    /* First pass: collect contiguous packs in scan order. */
+    typedef struct {
+        char pack[48];
+        int start;
+        int count;
+    } Vol;
+    Vol vols[8];
+    int nvol = 0;
+
     int start = 0;
     char current_pack[48] = "";
     int have_pack = 0;
     for (int i = 0; i <= a->install.level_count; i++) {
         const char *pack = NULL;
         if (i < a->install.level_count) {
-            /* Extract pack name from "pack/level" in dir. */
             const char *slash = strchr(a->install.levels[i].dir, '/');
             if (slash) {
                 size_t len = (size_t)(slash - a->install.levels[i].dir);
@@ -453,20 +462,19 @@ static void compute_volumes(app *a)
 
         int changed = 0;
         if (i == a->install.level_count) {
-            changed = 1; /* end of list: close last volume */
+            changed = 1;
         } else if (!pack) {
-            changed = 1; /* invalid pack: close current volume */
+            changed = 1;
         } else if (!have_pack || strcmp(pack, current_pack) != 0) {
-            changed = 1; /* new pack encountered */
+            changed = 1;
         }
 
         if (changed) {
-            /* Skip the base pack: it's templates, not a playable volume. */
-            if (have_pack && strcmp(current_pack, "base") != 0 && a->volume_count < 8) {
-                snprintf(a->volume_names[a->volume_count], sizeof(a->volume_names[0]), "%s", current_pack);
-                a->volume_start[a->volume_count] = start;
-                a->volume_levels[a->volume_count] = i - start;
-                a->volume_count++;
+            if (have_pack && nvol < 8 && strcmp(current_pack, "base") != 0) {
+                snprintf(vols[nvol].pack, sizeof(vols[nvol].pack), "%s", current_pack);
+                vols[nvol].start = start;
+                vols[nvol].count = i - start;
+                nvol++;
             }
             start = i;
             if (pack) {
@@ -477,21 +485,75 @@ static void compute_volumes(app *a)
             }
         }
     }
+
+    /* Sort volumes: vol1, vol2, extra. */
+    for (int i = 0; i < nvol - 1; i++) {
+        for (int j = i + 1; j < nvol; j++) {
+            if (volume_sort_index(vols[j].pack) < volume_sort_index(vols[i].pack)) {
+                Vol tmp = vols[i];
+                vols[i] = vols[j];
+                vols[j] = tmp;
+            }
+        }
+    }
+
+    for (int v = 0; v < nvol; v++) {
+        snprintf(a->volume_names[v], sizeof(a->volume_names[0]), "%s", vols[v].pack);
+        a->volume_start[v] = vols[v].start;
+        a->volume_levels[v] = vols[v].count;
+        a->volume_count++;
+    }
 }
 
-/* Return a pretty name for a volume pack directory. */
-static const char *volume_pretty_name(const char *pack)
+/* Volume names for the top-left header. */
+static const char *volume_header(const char *pack)
 {
     if (strcmp(pack, "bb_vol_1") == 0) {
-        return "vol1";
+        return "VOLUME 1";
     }
     if (strcmp(pack, "bb_vol_2") == 0) {
-        return "vol2";
+        return "VOLUME 2";
     }
     if (strcmp(pack, "bb_extras") == 0) {
-        return "extra";
+        return "EXTRAS";
     }
     return pack;
+}
+
+static const char *volume_subtitle(const char *pack)
+{
+    if (strcmp(pack, "bb_vol_1") == 0) {
+        return "THE AUDITION";
+    }
+    if (strcmp(pack, "bb_vol_2") == 0) {
+        return "THE PROMOTION";
+    }
+    if (strcmp(pack, "bb_extras") == 0) {
+        return "SPECIAL FEATURES";
+    }
+    return pack;
+}
+
+/* Sort volumes in the desired order: vol1, vol2, extra. */
+static int volume_sort_index(const char *pack)
+{
+    if (strcmp(pack, "bb_vol_1") == 0) {
+        return 0;
+    }
+    if (strcmp(pack, "bb_vol_2") == 0) {
+        return 1;
+    }
+    if (strcmp(pack, "bb_extras") == 0) {
+        return 2;
+    }
+    return 99;
+}
+
+/* Return a pretty name for a volume pack directory (used for internal names). */
+static const char *volume_pretty_name(const char *pack) __attribute__((unused));
+static const char *volume_pretty_name(const char *pack)
+{
+    return volume_header(pack);
 }
 
 /* -------------------------------------------------------------- menu music */
@@ -1029,18 +1091,12 @@ static void draw_menu(app *a)
         draw_text(r, 60, 148, 1, a->install.engine, COL_DIM);
     }
 
-    /* Volume tabs: L/R switch between them. */
-    int tab_x = 60;
-    int tab_y = 174;
-    for (int v = 0; v < a->volume_count; v++) {
-        int tab_w = (int)text_width(volume_pretty_name(a->volume_names[v]), 2) + 24;
-        if (v == a->volume_index) {
-            fill(r, tab_x - 8, tab_y - 6, tab_w + 16, 28, (SDL_Color){ 22, 46, 34, 255 });
-            draw_text(r, tab_x, tab_y, 2, volume_pretty_name(a->volume_names[v]), COL_GOOD);
-        } else {
-            draw_text(r, tab_x, tab_y, 2, volume_pretty_name(a->volume_names[v]), COL_DIM);
-        }
-        tab_x += tab_w + 16;
+    /* Volume header in top-left corner: big white "VOLUME X" + orange subtitle. */
+    if (a->volume_count > 0) {
+        const char *pack = a->volume_names[a->volume_index];
+        draw_text(r, 60, 170, 4, volume_header(pack), COL_TEXT);
+        draw_text(r, 60, 206, 1, volume_subtitle(pack), COL_ORANGE);
+        draw_text(r, 60, 220, 1, "L/R SWITCH VOLUME", COL_DIM);
     }
 
     const int rows = 7;
@@ -1070,7 +1126,7 @@ static void draw_menu(app *a)
             break;
         }
         const bb_level *level = &a->install.levels[index];
-        int y = 194 + row * 62;
+        int y = 246 + row * 62;
         if (index == a->level_index) {
             fill(r, 40, y - 10, SCREEN_W - 80, 54, (SDL_Color){ 22, 46, 34, 255 });
             draw_text(r, 56, y, 2, ">", COL_GOOD);
