@@ -263,7 +263,15 @@ double audio_position(void)
     SDL_LockAudioDevice(g_device);
     Uint32 played = g_played_frames;
     SDL_UnlockAudioDevice(g_device);
-    return (double)played / (double)g_have.freq;
+    /* The callback fills a device buffer that reaches the speakers one buffer
+     * later, so the count above is ahead of what is heard by g_have.samples.
+     * The chart clock and the picture both read this, and both have to agree
+     * with the audio or the animation sits off the beat. */
+    Uint32 buffer = g_have.samples;
+    if (played <= buffer) {
+        return 0.0;
+    }
+    return (double)(played - buffer) / (double)g_have.freq;
 }
 
 double audio_length(void)
