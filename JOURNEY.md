@@ -3,6 +3,18 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 4.5: skip levels without audio during scan
+
+* **Scan filter**: `bb_scan_install()` now skips levels whose song file is
+  missing or not an Ogg stream (`song_ok == 0`). "Coming soon" placeholder
+  levels like "lets bang", "breaking and entering" and "a night to remember"
+  (vol_2 claire/dawna/gale) no longer appear in the level list. Real tracks
+  with audio — vol_2 cathy ("In The Dorms") and zoe ("In The Closet") — are
+  indexed normally and show their origin folder below the song path.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `4.5`.
+
+---
+
 ## 2026-12-07 — 4.4: level folder always shown on difficulty screen
 
 * **Difficulty screen**: the level's origin folder (`level->dir`, e.g. `bb_vol1/cathy_e1`)

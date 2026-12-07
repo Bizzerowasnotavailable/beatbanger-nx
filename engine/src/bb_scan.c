@@ -284,6 +284,13 @@ static int collect_levels(bb_arena *arena, bb_install *out)
             bb_arena_reset(&scratch);
             bb_level parsed;
             if (build_level(arena, &scratch, out->root, pack->d_name, level->d_name, &parsed)) {
+                /* Skip levels without an audio track: they are
+                 * "coming soon" placeholders with no playable song. */
+                if (!parsed.song_ok) {
+                    snprintf(msg, sizeof(msg), "  skipped %s/%s (no audio)", pack->d_name, level->d_name);
+                    bb_scan_trace(msg);
+                    continue;
+                }
                 out->levels[out->level_count++] = parsed;
             } else {
                 snprintf(msg, sizeof(msg), "  skipped %s/%s", pack->d_name, level->d_name);
