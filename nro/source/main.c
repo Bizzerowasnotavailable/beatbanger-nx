@@ -701,9 +701,11 @@ static void update_play(app *a)
         }
         if (a->ending_clip[0] && video_open(a->ending_clip, a->renderer) == 0) {
             a->ending_video = 1;
-            blog("ending: chart over at %.2f, playing climax video %.2fs",
-                 a->song_time, video_duration());
+            blog("ending: chart over at %.2f, playing climax video %.2fs clip=%s",
+                 a->song_time, video_duration(), a->ending_clip);
         } else {
+            blog("ending: chart over at %.2f, video_open failed for %s, falling back to sprite loop",
+                 a->song_time, a->ending_clip);
             /* Fallback: keep the last sheet cycling until the results show. */
             double cycle = 0.75;
             int loop = a->sprites.loop_index;
@@ -734,6 +736,7 @@ static void draw_play(app *a)
     if (a->ending && video_is_open()) {
         double video_time = a->song_time - a->ending_song;
         if (video_set_time(video_time) != 0) {
+            blog("ending: video ended at t=%.2f, going to results", video_time);
             a->view = VIEW_RESULTS;
             return;
         }

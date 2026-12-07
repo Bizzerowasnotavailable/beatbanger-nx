@@ -7,6 +7,10 @@
  *
  * Playback is sequential: frames are decoded in order as video_set_time
  * advances, so no seeking is needed while the clip plays forward.
+ *
+ * Some Theora frames may carry AV_NOPTS_VALUE for their presentation
+ * timestamp. When that happens we fall back to a frame counter multiplied
+ * by the stream frame rate, so playback still advances at the right speed.
  */
 #include "video.h"
 
@@ -14,6 +18,7 @@
 #include <libavformat/avformat.h>
 #include <libavutil/frame.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/mathematics.h>
 #include <libswscale/swscale.h>
 
 #include <stdio.h>
@@ -34,6 +39,8 @@ static int g_open = 0;
 static int g_have_frame = 0;
 static double g_frame_pts = 0.0;
 static double g_stream_tb = 0.0;
+static int g_frame_index = 0;   /* frames decoded so far */
+static double g_frame_rate = 0.0; /* frames per second, fallback timing */
 
 /* Decode the next frame from the demuxer into g_frame. Returns 1 when a
  * frame is available, 0 at end of stream. Sets g_frame_pts to the frame's
@@ -50,7 +57,12 @@ static int decode_next_frame(void)
         int ret = avcodec_receive_frame(g_codec_ctx, g_frame);
         if (ret == 0) {
             g_have_frame = 1;
-            g_frame_pts = (double)g_frame->pts * g_stream_tb;
+            if (g_frame->pts == AV_NOPTS_VALUE) {
+                g_frame_pts = (double)g_frame_index / g_frame_rate;
+            } else {
+                g_frame_pts = (double)g_frame->pts * g_stream_tb;
+            }
+            g_frame_index++;
             av_packet_free(&pkt);
             return 1;
         }
@@ -65,7 +77,12 @@ static int decode_next_frame(void)
                     ret = avcodec_receive_frame(g_codec_ctx, g_frame);
                     if (ret == 0) {
                         g_have_frame = 1;
-                        g_frame_pts = (double)g_frame->pts * g_stream_tb;
+                        g_frame_index++;
+                        if (g_frame->pts == AV_NOPTS_VALUE) {
+                            g_frame_pts = (double)g_frame_index / g_frame_rate;
+                        } else {
+                            g_frame_pts = (double)g_frame->pts * g_stream_tb;
+                        }
                         av_packet_free(&pkt);
                         return 1;
                     }
@@ -79,7 +96,12 @@ static int decode_next_frame(void)
         ret = avcodec_receive_frame(g_codec_ctx, g_frame);
         if (ret == 0) {
             g_have_frame = 1;
-            g_frame_pts = (double)g_frame->pts * g_stream_tb;
+            if (g_frame->pts == AV_NOPTS_VALUE) {
+                g_frame_pts = (double)g_frame_index / g_frame_rate;
+            } else {
+                g_frame_pts = (double)g_frame->pts * g_stream_tb;
+            }
+            g_frame_index++;
             av_packet_free(&pkt);
             return 1;
         }
@@ -142,6 +164,12 @@ int video_open(const char *path, SDL_Renderer *renderer)
 
     g_stream_tb = av_q2d(g_fmt_ctx->streams[g_video_stream]->time_base);
 
+    if (g_codec_ctx->framerate.num > 0 && g_codec_ctx->framerate.den > 0) {
+        g_frame_rate = av_q2d(g_codec_ctx->framerate);
+    } else {
+        g_frame_rate = 30.0;
+    }
+
     if (g_fmt_ctx->duration > 0) {
         g_duration = (double)g_fmt_ctx->duration / (double)AV_TIME_BASE;
     }
@@ -171,10 +199,8 @@ int video_open(const char *path, SDL_Renderer *renderer)
     g_texture_h = g_codec_ctx->height;
 
     /* Decode the first frame so the texture can be created immediately. */
+    g_frame_index = 0;
     g_have_frame = decode_next_frame();
-    if (g_have_frame) {
-        g_frame_pts = (double)g_frame->pts * g_stream_tb;
-    }
 
     g_open = 1;
     return 0;
@@ -197,7 +223,6 @@ int video_set_time(double t)
         if (!decode_next_frame()) {
             break;
         }
-        g_frame_pts = (double)g_frame->pts * g_stream_tb;
     }
 
     if (!g_have_frame) {
@@ -287,6 +312,8 @@ void video_close(void)
     g_have_frame = 0;
     g_frame_pts = 0.0;
     g_stream_tb = 0.0;
+    g_frame_index = 0;
+    g_frame_rate = 0.0;
     g_texture_w = 0;
     g_texture_h = 0;
     g_renderer = NULL;
