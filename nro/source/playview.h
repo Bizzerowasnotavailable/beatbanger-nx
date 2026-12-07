@@ -1,0 +1,31 @@
+/* Play view recreated from scratch: note highway, receptors, judgement and
+ * HUD. Nothing here is taken from the original game's export; it is drawn
+ * with SDL2 primitives to match what the game looks like while playing.
+ */
+#ifndef BB_PLAYVIEW_H
+#define BB_PLAYVIEW_H
+
+#include <SDL2/SDL.h>
+
+#include "bb.h"
+
+typedef enum { BB_SCROLL_DOWN = 0, BB_SCROLL_SIDE = 1 } bb_scroll_mode;
+
+typedef struct {
+    const bb_chart *chart;
+    const uint8_t *judged;
+    const bb_chartset *chartset;
+    const bb_state *state;
+    double song_time;
+    double duration;
+    int scroll;          /* bb_scroll_mode */
+    int last_judgement;  /* BB_JUDGE_*, or BB_JUDGE_COUNT for none */
+    double judgement_age;
+    int miss_lane;
+    double miss_age;
+} bb_playview;
+
+/* Draws the whole play field in front of the level art. */
+void bb_playview_draw(SDL_Renderer *renderer, const bb_playview *view, int width, int height);
+
+#endif /* BB_PLAYVIEW_H */

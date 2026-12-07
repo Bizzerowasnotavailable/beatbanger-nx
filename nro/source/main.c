@@ -18,6 +18,7 @@
 
 #include "bb.h"
 #include "audio.h"
+#include "playview.h"
 #include "sprites.h"
 
 #include <SDL2/SDL_image.h>
@@ -59,6 +60,7 @@ typedef struct {
     int thumb_level;
     int miss_lane;
     double miss_at;
+    int scroll_side; /* bb_scroll_mode for the play view */
 
     double song_time;
     double song_started;
@@ -233,17 +235,6 @@ static void default_palette(bb_chartset *set)
         }
     }
     set->color_count = 4;
-}
-
-static SDL_Color lane_color(const bb_chartset *set, int lane)
-{
-    SDL_Color color = { 200, 200, 200, 255 };
-    if (lane >= 0 && lane < set->color_count && lane < 8) {
-        color.r = (Uint8)set->colors[lane][0];
-        color.g = (Uint8)set->colors[lane][1];
-        color.b = (Uint8)set->colors[lane][2];
-    }
-    return color;
 }
 
 /* ------------------------------------------------------------------- boot */
@@ -529,91 +520,25 @@ static void draw_play(app *a)
         blog("sheet: %s", a->sprite_status);
     }
 
-    const int lane_w = 118;
-    const int lane_gap = 18;
-    const int total = 4 * lane_w + 3 * lane_gap;
-    const int start_x = (SCREEN_W - total) / 2;
-    const int receptor_y = 566;
-    int lane_x[4];
-    for (int lane = 0; lane < 4; lane++) {
-        lane_x[lane] = start_x + lane * (lane_w + lane_gap);
-        fill(r, lane_x[lane], 90, lane_w, receptor_y - 90, (SDL_Color){ 46, 46, 62, 255 });
-        fill(r, lane_x[lane] + 2, 92, lane_w - 4, receptor_y - 94, (SDL_Color){ 18, 18, 26, 255 });
-    }
-
-    for (int lane = 0; lane < 4; lane++) {
-        SDL_Color color = lane_color(&a->chartset, lane);
-        fill(r, lane_x[lane], receptor_y, lane_w, 14, color);
-        fill(r, lane_x[lane] + 3, receptor_y + 3, lane_w - 6, 8, (SDL_Color){ 8, 8, 14, 255 });
-    }
-
-    for (int i = 0; i < chart->note_count; i++) {
-        const bb_note *note = &chart->notes[i];
-        if (a->judged[i]) {
-            continue;
-        }
-        double delta = (double)note->t - a->song_time;
-        if (delta > VISIBLE_SEC || delta < -0.25) {
-            continue;
-        }
-        int lane = note->lane & 3;
-        int y = receptor_y - (int)(delta / VISIBLE_SEC * (receptor_y - 100));
-        SDL_Color color = lane_color(&a->chartset, lane);
-        if (note->kind != 0) {
-            color.r = (Uint8)(color.r / 2 + 110);
-            color.g = (Uint8)(color.g / 2 + 110);
-            color.b = (Uint8)(color.b / 2 + 110);
-        }
-        fill(r, lane_x[lane] + 10, y - 9, lane_w - 20, 18, color);
-        fill(r, lane_x[lane] + 13, y - 6, lane_w - 26, 12, (SDL_Color){ 10, 10, 16, 200 });
-        fill(r, lane_x[lane] + 19, y - 2, lane_w - 38, 4, color);
-        if (note->hold_end > note->t) {
-            int hold_y = receptor_y - (int)(((double)note->hold_end - a->song_time) / VISIBLE_SEC * (receptor_y - 100));
-            if (hold_y < y) {
-                fill(r, lane_x[lane] + lane_w / 2 - 5, hold_y, 10, y - hold_y, color);
-            }
-        }
-    }
-
-    char buffer[160];
-    draw_text(r, 40, 30, 3, level ? level->title : "UNKNOWN", COL_TEXT);
-    snprintf(buffer, sizeof(buffer), "%s  %d/%d", chart->name, a->chart_index + 1, a->chartset.chart_count);
-    draw_text(r, 40, 62, 2, buffer, COL_DIM);
-
-    snprintf(buffer, sizeof(buffer), "SCORE %d", a->state.score);
-    draw_text(r, SCREEN_W - text_width(buffer, 3) - 40, 30, 3, buffer, COL_TEXT);
-    snprintf(buffer, sizeof(buffer), "COMBO %d", a->state.combo);
-    draw_text(r, SCREEN_W - text_width(buffer, 2) - 40, 62, 2, buffer, COL_DIM);
-    snprintf(buffer, sizeof(buffer), "ACC %.1f%%", bb_state_accuracy(&a->state) * 100.0);
-    draw_text(r, 40, SCREEN_H - 46, 2, buffer, COL_DIM);
-
-    snprintf(buffer, sizeof(buffer), "PERFECT %d  GREAT %d  GOOD %d  BAD %d  MISS %d",
-             a->state.counts[BB_JUDGE_PERFECT], a->state.counts[BB_JUDGE_GREAT],
-             a->state.counts[BB_JUDGE_GOOD], a->state.counts[BB_JUDGE_BAD], a->state.counts[BB_JUDGE_MISS]);
-    draw_text(r, SCREEN_W - text_width(buffer, 1) - 40, SCREEN_H - 30, 1, buffer, COL_DIM);
-
-    int health_w = (int)(a->state.health * (SCREEN_W - 80));
-    fill(r, 40, SCREEN_H - 20, SCREEN_W - 80, 8, (SDL_Color){ 40, 40, 54, 255 });
-    fill(r, 40, SCREEN_H - 20, health_w, 8, a->state.health < 0.3 ? COL_BAD : COL_GOOD);
-
-    /* Miss feedback: the lane flashes red and the word comes up in red, so a
-     * dropped note reads as a miss instead of vanishing silently. */
-    double miss_age = now_seconds() - a->miss_at;
-    if (a->miss_lane >= 0 && a->miss_lane < 4 && miss_age >= 0.0 && miss_age < 0.30) {
-        int alpha = (int)(110.0 * (1.0 - miss_age / 0.30));
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-        fill(r, lane_x[a->miss_lane], 90, lane_w, receptor_y - 90, (SDL_Color){ 230, 60, 70, (Uint8)alpha });
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
-    }
-
-    if (a->last_judgement < BB_JUDGE_COUNT && now_seconds() - a->last_judgement_at < 0.45) {
-        draw_text_centered(r, SCREEN_W / 2, 300, 4, bb_judge_name(a->last_judgement),
-                           a->last_judgement == BB_JUDGE_MISS ? COL_BAD : COL_TEXT);
-    }
+    bb_playview view;
+    memset(&view, 0, sizeof(view));
+    view.chart = chart;
+    view.judged = a->judged;
+    view.chartset = &a->chartset;
+    view.state = &a->state;
+    view.song_time = a->song_time;
+    view.duration = a->end_time;
+    view.scroll = a->scroll_side;
+    view.last_judgement = a->last_judgement;
+    view.judgement_age = now_seconds() - a->last_judgement_at;
+    view.miss_lane = a->miss_lane;
+    view.miss_age = now_seconds() - a->miss_at;
+    bb_playview_draw(r, &view, SCREEN_W, SCREEN_H);
 
     if (a->song_time < 0.0) {
-        snprintf(buffer, sizeof(buffer), "READY %.1f", -a->song_time);
-        draw_text_centered(r, SCREEN_W / 2, 250, 3, buffer, COL_DIM);
+        char ready[32];
+        snprintf(ready, sizeof(ready), "READY %.1f", -a->song_time);
+        draw_text_centered(r, SCREEN_W / 2, 240, 3, ready, COL_DIM);
     }
 }
 
@@ -800,7 +725,8 @@ static void draw_difficulty(app *a)
         draw_text(r, 100, y, 2, names[i], i == a->chart_index ? COL_TEXT : COL_DIM);
     }
 
-    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A PLAY   B BACK", COL_TEXT);
+    draw_text(r, 60, SCREEN_H - 72, 2, a->scroll_side ? "SCROLL SIDEWAYS" : "SCROLL DOWN", COL_DIM);
+    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A PLAY   X SCROLL   B BACK", COL_TEXT);
 }
 
 static void draw_title(app *a)
@@ -1085,6 +1011,9 @@ int main(int argc, char **argv)
             }
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 a.view = VIEW_MENU;
+            }
+            if (pressed(a.pad_now.x, a.pad_prev.x)) {
+                a.scroll_side = !a.scroll_side;
             }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
                 start_level(&a);
