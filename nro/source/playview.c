@@ -247,7 +247,7 @@ static void draw_punch(SDL_Renderer *renderer, int cx, int cy, double age)
     if (age < 0.0 || age > 0.32) {
         return;
     }
-    int radius = 21 + (int)(age * 150.0);
+    int radius = 25 + (int)(age * 150.0);
     int alpha = (int)(235.0 * (1.0 - age / 0.32));
     ring_circle(renderer, cx, cy, radius, 3, (SDL_Color){ 255, 255, 255, (Uint8)alpha });
     if (age < 0.10) {
@@ -367,8 +367,8 @@ static void draw_downscroll(SDL_Renderer *renderer, const bb_playview *view, int
     for (int lane = 0; lane < PV_LANES; lane++) {
         SDL_Color color = lane_color(view, lane);
         int cx = lane_x[lane];
-        ring_circle(renderer, cx, receptor_y, 22, 5, color);
-        fill_circle(renderer, cx, receptor_y, 14, (SDL_Color){ 10, 10, 14, 200 });
+        ring_circle(renderer, cx, receptor_y, 26, 6, color);
+        fill_circle(renderer, cx, receptor_y, 17, (SDL_Color){ 10, 10, 14, 200 });
         if (view->hit_lane == lane) {
             draw_punch(renderer, cx, receptor_y, view->hit_age);
         }

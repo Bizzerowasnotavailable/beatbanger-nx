@@ -244,27 +244,13 @@ int bb_keyframes_background_index(const bb_keyframes *kf, double t)
     return index;
 }
 
-int bb_keyframes_frame(const bb_kf_loop *loop, double t, double bpm)
+int bb_keyframes_frame(const bb_kf_loop *loop, int steps)
 {
-    if (!loop || loop->total < 1) {
+    if (!loop || loop->total < 1 || steps < 0) {
         return 0;
     }
-    if (!(bpm > 1.0)) {
-        bpm = 120.0;
-    }
-    double since = t - loop->timestamp;
-    if (since < 0.0) {
-        since = 0.0;
-    }
-    /* The sheet plays one full cycle per beat: the game runs the animation on
-     * every note, so the frames split the beat between them. */
-    double step = (60.0 / bpm) / (double)loop->total;
-    int frame = (int)floor(since / step);
-    frame %= loop->total;
-    if (frame < 0) {
-        frame = 0;
-    }
-    return frame;
+    /* One frame per landed note: nothing moves while notes are being missed. */
+    return steps % loop->total;
 }
 
 static float smooth(float u)

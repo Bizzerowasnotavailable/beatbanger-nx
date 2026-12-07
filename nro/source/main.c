@@ -25,6 +25,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
+#define BB_VERSION   "0.1.10"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define PATH_MAX_LEN 768
@@ -65,6 +66,9 @@ typedef struct {
     int frozen; /* miss state: the loop stops, the art greys, the song muffles */
     double freeze_time;
     int scroll_side; /* bb_scroll_mode for the play view */
+    int menu_index;
+    double menu_hint_at;
+    int hits; /* notes landed this run: the art animation advances on them */
 
     double song_time;
     double song_started;
@@ -130,7 +134,7 @@ static void log_open(void)
     }
     fclose(handle);
     g_log_ready = 1;
-    blog("beatbanger-nx 0.1.10");
+    blog("beatbanger-nx %s", BB_VERSION);
 }
 
 /* ------------------------------------------------------------------ util */
@@ -411,6 +415,7 @@ static void start_level(app *a)
     default_palette(&a->chartset);
 
     bb_sprites_unload(&a->sprites);
+    a->hits = 0;
     char level_dir[PATH_MAX_LEN];
     snprintf(level_dir, sizeof(level_dir), "%s/%s", level->root, level->dir);
     int loops = bb_sprites_load(&a->sprites, &a->play_arena, a->renderer, level_dir);
@@ -482,6 +487,7 @@ static void try_hit(app *a, int lane)
         a->last_judgement_at = now_seconds();
         a->hit_lane = chart->notes[best].lane & 3;
         a->hit_at = a->last_judgement_at;
+        a->hits++;
         if (a->frozen) {
             a->frozen = 0;
             a->sprites.frozen = 0;
@@ -526,11 +532,10 @@ static void draw_play(app *a)
     SDL_Renderer *r = a->renderer;
     fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
 
-    const bb_level *level = current_level(a);
     bb_chart *chart = &a->chartset.charts[a->chart_index];
 
     double sprite_time = a->frozen ? a->freeze_time : a->song_time;
-    bb_sprites_draw(&a->sprites, r, sprite_time, level ? level->bpm : 0.0, SCREEN_W, SCREEN_H);
+    bb_sprites_draw(&a->sprites, r, sprite_time, a->hits, SCREEN_W, SCREEN_H);
     if (strcmp(a->sprite_status, a->sprites.status) != 0) {
         snprintf(a->sprite_status, sizeof(a->sprite_status), "%s", a->sprites.status);
         blog("sheet: %s", a->sprite_status);
@@ -747,19 +752,65 @@ static void draw_difficulty(app *a)
     draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A PLAY   X SCROLL   B BACK", COL_TEXT);
 }
 
+static const char *const MENU_ITEMS[] = { "PLAY", "OPTIONS", "MODS", "SHOP", "EXTRAS", "ACHIEVEMENTS", "QUIT" };
+#define MENU_ITEM_COUNT ((int)(sizeof(MENU_ITEMS) / sizeof(MENU_ITEMS[0])))
+
 static void draw_title(app *a)
 {
     SDL_Renderer *r = a->renderer;
-    fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
-    draw_text_centered(r, SCREEN_W / 2, 200, 8, "BEAT", COL_TEXT);
-    draw_text_centered(r, SCREEN_W / 2, 270, 8, "BANGER", COL_TEXT);
-    draw_text_centered(r, SCREEN_W / 2, 350, 2, "NINTENDO SWITCH EDITION", COL_DIM);
-    draw_text_centered(r, SCREEN_W / 2, 470, 3, "PRESS A", COL_TEXT);
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 9, 9, 13, 255 });
 
-    char footer[160];
-    snprintf(footer, sizeof(footer), "%d LEVELS   + QUIT", a->install.level_count);
-    draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 70, 2, footer, COL_DIM);
-    draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 40, 1, a->install.root, COL_DIM);
+    /* Soft stage light and blocky scenery behind the right half, the way the
+     * original's menu sits in its voxel room. */
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    for (int i = 0; i < 14; i++) {
+        int band = 320 - i * 20;
+        fill(r, 930 + (320 - band) / 2, 0, band, SCREEN_H, (SDL_Color){ 66, 62, 78, 7 });
+    }
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+    static const SDL_Rect blocks[] = {
+        { 660, 470, 130, 250 }, { 800, 530, 150, 190 }, { 960, 430, 96, 290 },
+        { 1070, 570, 170, 150 }, { 580, 610, 90, 110 },
+    };
+    for (unsigned i = 0; i < sizeof(blocks) / sizeof(blocks[0]); i++) {
+        fill(r, blocks[i].x, blocks[i].y, blocks[i].w, blocks[i].h, (SDL_Color){ 25, 25, 33, 255 });
+    }
+
+    /* Wordmark: white letters throwing a red shadow, framed by the pink and
+     * orange stripes of the logo badge. */
+    fill(r, 58, 40, 268, 9, (SDL_Color){ 226, 48, 74, 255 });
+    fill(r, 58, 49, 196, 5, (SDL_Color){ 255, 47, 138, 255 });
+    fill(r, 58, 168, 268, 6, (SDL_Color){ 255, 122, 48, 255 });
+    draw_text(r, 66, 60, 7, "BEAT", (SDL_Color){ 226, 48, 74, 255 });
+    draw_text(r, 60, 54, 7, "BEAT", COL_TEXT);
+    draw_text(r, 66, 118, 7, "BANGER", (SDL_Color){ 226, 48, 74, 255 });
+    draw_text(r, 60, 112, 7, "BANGER", COL_TEXT);
+
+    for (int i = 0; i < MENU_ITEM_COUNT; i++) {
+        int selected = i == a->menu_index;
+        draw_text(r, 64, 210 + i * 50, 4, MENU_ITEMS[i],
+                  selected ? COL_TEXT : (SDL_Color){ 96, 96, 112, 255 });
+    }
+
+    if (now_seconds() - a->menu_hint_at < 2.0) {
+        draw_text(r, 64, 566, 2, "NOT IN THIS BUILD YET", COL_DIM);
+    }
+
+    /* Icon row and build string along the bottom, as in the reference menu. */
+    for (int i = 0; i < 6; i++) {
+        int x = 64 + i * 44;
+        fill(r, x, 640, 26, 26, (SDL_Color){ 92, 92, 108, 255 });
+        fill(r, x + 4, 644, 18, 18, (SDL_Color){ 14, 14, 18, 255 });
+        fill(r, x + 8, 648, 10, 10, (SDL_Color){ 92, 92, 108, 255 });
+    }
+
+    const char *hint = "D-PAD SELECT   A CONFIRM   + QUIT";
+    draw_text(r, SCREEN_W - 40 - text_width(hint, 1), SCREEN_H - 58, 1, hint, COL_DIM);
+
+    char footer[200];
+    snprintf(footer, sizeof(footer), "beatbanger-nx %s  %d LEVELS  %s", BB_VERSION, a->install.level_count,
+             a->install.root);
+    draw_text(r, SCREEN_W - 40 - text_width(footer, 1), SCREEN_H - 34, 1, footer, (SDL_Color){ 105, 105, 120, 255 });
 }
 
 static void draw_error(app *a)
@@ -985,8 +1036,21 @@ int main(int argc, char **argv)
             break;
 
         case VIEW_TITLE:
+            if (pressed(a.pad_now.up, a.pad_prev.up) && a.menu_index > 0) {
+                a.menu_index--;
+            }
+            if (pressed(a.pad_now.down, a.pad_prev.down) && a.menu_index + 1 < MENU_ITEM_COUNT) {
+                a.menu_index++;
+            }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
-                a.view = VIEW_MENU;
+                if (a.menu_index == 0) {
+                    a.chart_index = 0;
+                    a.view = VIEW_MENU;
+                } else if (a.menu_index == MENU_ITEM_COUNT - 1) {
+                    running = 0;
+                } else {
+                    a.menu_hint_at = now_seconds();
+                }
             }
             if (a.view == VIEW_TITLE) {
                 draw_title(&a);

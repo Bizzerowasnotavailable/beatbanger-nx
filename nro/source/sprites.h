@@ -23,6 +23,7 @@ typedef struct {
     int background_index;
     SDL_Texture *background;
     int frozen; /* a miss is showing: grey the art out */
+    int loop_start_hits; /* hits landed when the current sheet started */
     char status[192]; /* last sheet change, for the boot log */
 } bb_sprites;
 
@@ -32,6 +33,8 @@ int bb_sprites_load(bb_sprites *sprites, bb_arena *arena, SDL_Renderer *renderer
 void bb_sprites_unload(bb_sprites *sprites);
 
 /* Draws the background and the active sheet frame behind the play field. */
-void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_time, double bpm, int width, int height);
+/* `hits` is the number of notes landed so far: the sheet only advances when
+ * one lands, so the art moves with the player instead of the clock. */
+void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_time, int hits, int width, int height);
 
 #endif /* BB_SPRITES_H */
