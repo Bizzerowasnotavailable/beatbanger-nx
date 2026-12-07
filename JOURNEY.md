@@ -3,6 +3,42 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 0.3.1: actual .ogv climax video at the ending
+
+The sprite-loop ending was replaced with real `.ogv` climax video playback,
+matching the original game. The build now links devkitPro's portlib FFmpeg
+(`libavformat`, `libavcodec`, `libswscale`, `libswresample`, `libdav1d`,
+`libbz2`, `libavutil`) which ships Theora and Vorbis decoders natively, so no
+new portlib had to be ported.
+
+* `nro/source/video.c` (new): demuxes the Ogg container, decodes Theora frames
+  and converts YUV420P to RGBA with `sws_scale`, then uploads each frame to an
+  SDL streaming texture for full-screen display. Playback is sequential — each
+  frame is decoded exactly once as the chart clock advances, so no seeking is
+  needed while the clip plays forward.
+* `start_level` stores the climax clip path (`<level>/video/<file>` from the
+  `video` track in `keyframes.cfg`) when a video entry exists; `tail` is still
+  measured from the Ogg container's granule positions so `end_time =
+  chart_end + tail` is unchanged.
+* `update_play` opens the video when the ending starts (chart's last note is
+  done); if `video_open` fails (missing clip, decode error) it falls back to
+  the previous sprite-sheet auto-cycle via `bb_sprites_end_start`.
+* `draw_play` draws the video synced to `song_time - ending_song` during the
+  ending; when `video_set_time` reports the clip is over, the view switches to
+  `VIEW_RESULTS`. The "ENDING" label is still shown.
+* `main` calls `video_close()` at cleanup.
+* BOTPLAY, the first-note hit window, lane mapping and all other 0.3.1 behavior
+  are unchanged.
+
+**SHA-256:** `cf47ac3d99b3b719beff61c9717abbbf574a6799d88fb38e93131b79acaded65` (build
+before video); rebuilt NRO is 20.4 MiB.
+
+Target: **720p, stock clocks, homebrew `.nro`**, original game data loaded from
+the user's own copy. No game data is committed; the one exception is the
+credited home menu icon added in 0.3.0.
+
+---
+
 ## 2026-12-07 — 0.3.1: auto-ending animation and BOTPLAY options
 
 The last note of the chart hands over to a short climax clip. There is no

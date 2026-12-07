@@ -38,7 +38,7 @@ LDFLAGS = -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*
 
 # SDL2's Switch backend drives the display through EGL + the nouveau GLES2
 # driver, so those libraries must follow -lSDL2.
-LIBS    := -lSDL2_image -ljpeg -lwebp -lSDL2 -lEGL -lglapi -ldrm_nouveau -lpng -lz -lstdc++ -lm -lnx
+LIBS    := -lSDL2_image -ljpeg -lwebp -lSDL2 -lavformat -lavcodec -lswscale -lswresample -ldav1d -lbz2 -lavutil -lEGL -lglapi -ldrm_nouveau -lpng -lz -lstdc++ -lm -lnx
 
 LIBDIRS := $(PORTLIBS) $(LIBNX)
 

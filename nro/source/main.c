@@ -21,6 +21,7 @@
 #include "media.h"
 #include "playview.h"
 #include "sprites.h"
+#include "video.h"
 
 #include <SDL2/SDL_image.h>
 
@@ -79,6 +80,8 @@ typedef struct {
     int ending; /* chart is over: let the last sheet finish on its own */
     double ending_at;
     double ending_song;
+    int ending_video; /* climax .ogv is playing instead of the sprite loop */
+    char ending_clip[PATH_MAX_LEN]; /* path to the climax clip, if any */
     int cursor;
     int last_judgement;
     double last_judgement_at;
@@ -520,6 +523,8 @@ static void start_level(app *a)
     a->ending = 0;
     a->ending_at = 0.0;
     a->ending_song = 0.0;
+    a->ending_video = 0;
+    a->ending_clip[0] = '\0';
     audio_set_muffled(0);
     bb_state_init(&a->state, chart->note_count);
     a->cursor = 0;
@@ -555,6 +560,7 @@ static void start_level(app *a)
             memcpy(clip_path + dir_len + 7, clip, clip_len);
             clip_path[dir_len + 7 + clip_len] = '\0';
             tail = media_ogg_duration(clip_path);
+            snprintf(a->ending_clip, sizeof(a->ending_clip), "%s", clip_path);
             blog("ending clip: %s %.2fs", clip, tail);
         }
     }
@@ -683,9 +689,8 @@ static void update_play(app *a)
     }
 
     if (!a->ending && chart->note_count > 0 && a->cursor >= chart->note_count) {
-        /* The chart is done. A missed final note used to leave the picture
-         * frozen forever because there was no next note to unfreeze it. Let
-         * the sheet run on its own until the ending clip's time is up. */
+        /* The chart is done. Play the level's climax .ogv if one was staged;
+         * otherwise fall back to cycling the last sprite sheet. */
         a->ending = 1;
         a->ending_at = now_seconds();
         a->ending_song = a->song_time;
@@ -694,16 +699,23 @@ static void update_play(app *a)
             a->sprites.frozen = 0;
             audio_set_muffled(0);
         }
-        double cycle = 0.75;
-        int loop = a->sprites.loop_index;
-        if (loop >= 0 && loop < a->sprites.keyframes.loop_count) {
-            int total = a->sprites.keyframes.loops[loop].total;
-            if (total > 0) {
-                cycle = (double)total / ENDING_FPS;
+        if (a->ending_clip[0] && video_open(a->ending_clip, a->renderer) == 0) {
+            a->ending_video = 1;
+            blog("ending: chart over at %.2f, playing climax video %.2fs",
+                 a->song_time, video_duration());
+        } else {
+            /* Fallback: keep the last sheet cycling until the results show. */
+            double cycle = 0.75;
+            int loop = a->sprites.loop_index;
+            if (loop >= 0 && loop < a->sprites.keyframes.loop_count) {
+                int total = a->sprites.keyframes.loops[loop].total;
+                if (total > 0) {
+                    cycle = (double)total / ENDING_FPS;
+                }
             }
+            bb_sprites_end_start(&a->sprites, a->song_time, cycle);
+            blog("ending: chart over at %.2f, auto loop %.2fs", a->song_time, cycle);
         }
-        bb_sprites_end_start(&a->sprites, a->song_time, cycle);
-        blog("ending: chart over at %.2f, auto loop %.2fs", a->song_time, cycle);
     }
 }
 
@@ -713,6 +725,22 @@ static void draw_play(app *a)
     fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
 
     bb_chart *chart = &a->chartset.charts[a->chart_index];
+
+    /* During the ending, play the climax .ogv synced to the chart clock.
+     * video_set_time advances the decode pointer as song_time moves forward,
+     * so each frame is decoded exactly once. When the clip runs out, move to
+     * the results view. If no video is available, fall back to the sprite
+     * sheet loop below. */
+    if (a->ending && video_is_open()) {
+        double video_time = a->song_time - a->ending_song;
+        if (video_set_time(video_time) != 0) {
+            a->view = VIEW_RESULTS;
+            return;
+        }
+        video_draw(r, SCREEN_W, SCREEN_H);
+        draw_text_centered(r, SCREEN_W / 2, 22, 1, "ENDING", COL_DIM);
+        return;
+    }
 
     double sprite_time = a->frozen ? a->freeze_time : a->song_time;
     bb_sprites_draw(&a->sprites, r, sprite_time, SCREEN_W, SCREEN_H);
@@ -1514,6 +1542,7 @@ int main(int argc, char **argv)
 
     blog("exit");
     bb_sprites_unload(&a.sprites);
+    video_close();
     if (a.thumb) {
         SDL_DestroyTexture(a.thumb);
     }
