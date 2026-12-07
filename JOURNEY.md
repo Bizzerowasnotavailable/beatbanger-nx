@@ -43,7 +43,7 @@ Goal was a measured answer to "why not Rust", not a rewrite.
   `notes.cfg` through `python tools/bbforge.py parity`.
 
 ```
-nnightly 1.102.0 | wasm 596 KB
+nightly 1.102.0 | wasm 596 KB
 ok   base/base_level        rust=1/81   reference=1/81
 ok   bb_extras/makayla      rust=3/996  reference=3/996
 ok   bb_vol_1/cathy_e1      rust=3/937  reference=3/937
