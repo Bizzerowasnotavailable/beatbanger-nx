@@ -8,6 +8,71 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — 0.2.0: play view, main menu, animation driven by the notes
+
+First build that looks like the game rather than a debug harness. Everything
+below is still drawn by this repository's own code; the level art, songs and
+charts continue to come from the user's install at `sdmc:/switch/beatbanger/`.
+
+### Play view (`nro/source/playview.c`, new)
+
+Recreated from reference screenshots of the retail play screen, not from its
+export: the 5x7 bitmap font is drawn in module, and every shape (circle, ring,
+heart by implicit curve, star, polygon) is rasterised here.
+
+* **Downscroll**: four receptors in a translucent bottom band, ringed in the
+  lane colour, notes falling as circles that carry the lane's glyph (B, A, Y, X
+  left to right).
+* **Sidescroll**: one horizontal line near the bottom, one centred target, and
+  notes travelling left to it along the line.
+* **HUD**: four hearts from health, an outlined song progress bar, five stars
+  that light one per 10% of accuracy above 60%, a six digit score and an `x1.0`
+  multiplier placeholder.
+* **Judgement**: the word fades above the band; a miss reads `WHAT?` with `+0`.
+* **Hit punch**: a white ring expands out of the receptor and fades.
+* **Miss state**: the animation stops on the frame the miss happened, the art
+  greys out and the song is lowpassed until the next hit.
+* Scroll mode is a runtime choice, not level data (`settings.cfg` has no key for
+  it), so the difficulty screen toggles it with **X**.
+
+### Animation: one sheet cycle per landed note
+
+`bb_keyframes_frame` no longer follows the clock. Each successful hit calls
+`bb_sprites_note_hit` with the note's chart timestamp and the gap to the next
+note (clamped to 0.05–2.0 s), and the sheet runs exactly one cycle across that
+span. So the picture moves only when notes are hit, speeds up on dense charts,
+and holds after a miss — which the frozen clock already expressed for the
+camera. Earlier builds stepped one frame per beat (0.1.9), then one frame per
+hit; this is the version that behaves like play.
+
+### Main menu
+
+Boot goes to the menu from the reference shot: wordmark with its pink and red
+glitch stripes, `PLAY` through `QUIT` on seven rows, the icon row and build
+string along the bottom, over a voxel stage backdrop. `PLAY` opens the level
+list, `QUIT` exits, and `OPTIONS`, `MODS`, `SHOP`, `EXTRAS`, `ACHIEVEMENTS`
+answer `NOT IN THIS BUILD YET` because nothing sits behind them yet.
+
+### Verified
+
+* `python tools/bbforge.py build` exit 0, no warnings, `dist/beatbanger-nx.nro`
+  7.2 MiB.
+* Play tested by the user in Eden: both scroll modes, the HUD, the punch and the
+  miss state all read correctly. As agreed, no screenshot was used as evidence.
+* Not verified: nothing has run on a Switch yet.
+
+### What is left
+
+1. **Hardware testing** — the whole build is still emulator-only.
+2. **Song selection menu parity** — the level list is a functional list, not the
+   retail select screen.
+3. **Settings implementation** — `OPTIONS` is a label; note offset, song offset,
+   scroll direction and volume are parsed or hardcoded, not adjustable.
+4. **Main menu cleanup** — disabled entries, icon row and footer are placeholders.
+5. **README cleanup** — the README still describes the 0.1.x scaffold.
+
+---
+
 ## 2026-12-07 — Decision: reimplement, do not chase a 1:1 reproduction
 
 Time-boxed spike: can the game's own Godot export run on the Switch instead of

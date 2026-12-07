@@ -25,7 +25,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "0.1.10"
+#define BB_VERSION   "0.2.0"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define PATH_MAX_LEN 768
