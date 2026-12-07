@@ -3,6 +3,20 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 4.7: volume tabs ignore base, coming-soon replaces sprite
+
+* **Volume filtering**: the `base` pack is now ignored when building volume
+  tabs; only `bb_vol_1` (vol1), `bb_vol_2` (vol2) and `bb_extras` (extra) are
+  shown. Tabs cycle L/R on the level list.
+* **Coming soon**: unreleased levels (`coming_soon: true` in meta.cfg) keep
+  their title on the left, but the character/notes line on the left is replaced
+  with "COMING SOON" in orange, and the character sprite on the right is
+  replaced with a centered orange "COMING SOON". Pressing A on a coming-soon
+  level is blocked.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `4.7`.
+
+---
+
 ## 2026-12-07 — 4.6: volume tabs, coming-soon marking, L/R navigation
 
 * **Volume tabs**: levels are grouped by pack directory (bb_vol_1, bb_vol_2,

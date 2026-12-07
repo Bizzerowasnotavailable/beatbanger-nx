@@ -27,7 +27,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "4.6"
+#define BB_VERSION   "4.7"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -461,7 +461,8 @@ static void compute_volumes(app *a)
         }
 
         if (changed) {
-            if (have_pack && a->volume_count < 8) {
+            /* Skip the base pack: it's templates, not a playable volume. */
+            if (have_pack && strcmp(current_pack, "base") != 0 && a->volume_count < 8) {
                 snprintf(a->volume_names[a->volume_count], sizeof(a->volume_names[0]), "%s", current_pack);
                 a->volume_start[a->volume_count] = start;
                 a->volume_levels[a->volume_count] = i - start;
@@ -482,13 +483,13 @@ static void compute_volumes(app *a)
 static const char *volume_pretty_name(const char *pack)
 {
     if (strcmp(pack, "bb_vol_1") == 0) {
-        return "Vol. 1";
+        return "vol1";
     }
     if (strcmp(pack, "bb_vol_2") == 0) {
-        return "Vol. 2";
+        return "vol2";
     }
     if (strcmp(pack, "bb_extras") == 0) {
-        return "Extras";
+        return "extra";
     }
     return pack;
 }
@@ -1074,22 +1075,25 @@ static void draw_menu(app *a)
             fill(r, 40, y - 10, SCREEN_W - 80, 54, (SDL_Color){ 22, 46, 34, 255 });
             draw_text(r, 56, y, 2, ">", COL_GOOD);
         }
-        if (level->coming_soon) {
-            draw_text(r, 92, y, 2, "COMING SOON", COL_ORANGE);
-        } else {
-            draw_text(r, 92, y, 2, level->title, index == a->level_index ? COL_TEXT : COL_DIM);
-        }
+        draw_text(r, 92, y, 2, level->title, index == a->level_index ? COL_TEXT : COL_DIM);
 
-        char buffer[160];
-        snprintf(buffer, sizeof(buffer), "%s  %d CHARTS  %d NOTES%s", level->character, level->chart_count,
-                 level->note_count, level->song_ok ? "" : "  [NO AUDIO]");
-        draw_text(r, 92, y + 24, 1, buffer, COL_DIM);
+        if (level->coming_soon) {
+            /* Replace the character/notes line with "COMING SOON" in orange. */
+            draw_text(r, 92, y + 24, 1, "COMING SOON", COL_ORANGE);
+        } else {
+            char buffer[160];
+            snprintf(buffer, sizeof(buffer), "%s  %d CHARTS  %d NOTES%s", level->character, level->chart_count,
+                     level->note_count, level->song_ok ? "" : "  [NO AUDIO]");
+            draw_text(r, 92, y + 24, 1, buffer, COL_DIM);
+        }
     }
 
     ensure_thumb(a);
-    if (a->thumb) {
+    if (a->thumb && !a->install.levels[a->level_index].coming_soon) {
         SDL_Rect dst = { SCREEN_W - 340, 186, 300, 168 };
         SDL_RenderCopy(r, a->thumb, NULL, &dst);
+    } else if (a->install.levels[a->level_index].coming_soon) {
+        draw_text_centered(r, SCREEN_W - 190, 260, 3, "COMING SOON", COL_ORANGE);
     }
 
     char footer[160];
