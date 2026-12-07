@@ -287,10 +287,15 @@ static void draw_hud(SDL_Renderer *renderer, const bb_playview *view, int width,
 {
     (void)height;
 
-    /* Hearts: one per quarter of the health bar. */
-    int hearts = 4;
-    double health = view->state ? view->state->health : 1.0;
-    int lit = (int)ceil(health * hearts - 0.001);
+    /* Hearts are lives: a missed note costs one, four misses end the run. */
+    int hearts = BB_LIVES;
+    int lit = view->state ? view->state->lives : BB_LIVES;
+    if (lit < 0) {
+        lit = 0;
+    }
+    if (lit > hearts) {
+        lit = hearts;
+    }
     for (int i = 0; i < hearts; i++) {
         int cx = 52 + i * 40;
         fill_heart(renderer, cx, 62, 16, i < lit ? PV_HEART : PV_HEART_EMPTY);

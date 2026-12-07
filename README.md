@@ -12,8 +12,8 @@
   <a href="https://github.com/Bizzerowasnotavailable/beatbanger-nx/stargazers">
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
-  <img alt="remake progress" src="https://img.shields.io/badge/remake_progress-5_of_11_milestones-e0a020?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-0.2.0-2f81f7?style=for-the-badge">
+  <img alt="remake progress" src="https://img.shields.io/badge/remake_progress-6_of_11_milestones-e0a020?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-0.3.0-2f81f7?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="720p on stock clocks" src="https://img.shields.io/badge/720p-stock_clocks-3fb950?style=for-the-badge">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
@@ -22,24 +22,27 @@
 ## Download
 
 [**Latest release**](https://github.com/Bizzerowasnotavailable/beatbanger-nx/releases/latest) —
-`beatbanger-nx.nro` (6.5 MiB) plus `SHA256SUMS`.
+`beatbanger-nx.nro` (7.3 MiB) plus `SHA256SUMS`.
 
 1. Copy `beatbanger-nx.nro` to `sdmc:/switch/beatbanger-nx.nro` on your SD card.
 2. Put **your own** Beat Banger files in `sdmc:/switch/beatbanger/` (shape below).
 3. Launch it from the homebrew menu.
 
 > **Pre-release.** Verified in the Eden Switch emulator, **not on hardware** yet.
-> The download contains no game data, no music and no art: bring your own copy
-> of Beat Banger. Verify the download with `sha256sum -c SHA256SUMS`.
+> The download contains no game data, no music and no level art: bring your own
+> copy of Beat Banger. The only artwork is the credited home menu icon (see
+> Legal). Verify the download with `sha256sum -c SHA256SUMS`.
 
 A from-scratch remake of *Beat Banger* for the Nintendo Switch. Nothing is ported
 from the original binary: the game is rebuilt as a native application in portable
 C99 (with a Rust tooling path planned), SDL2 on the front end, rendering at 720p
-on stock clocks. It does not ship the Godot runtime and it does not ship a single
-byte of the game's assets — only the level content it reads from your copy.
+on stock clocks. It does not ship the Godot runtime and it does not ship the
+game's data files — only the level content it reads from your copy. The home
+menu icon is the single piece of Beat Banger artwork here; it is credited and
+kept outside the MIT license (see Legal).
 
-**You must own Beat Banger to play this.** This repository contains code only.
-No game files, no music, no art, no keys.
+**You must own Beat Banger to play this.** This repository contains code plus
+that one icon. No game data, music or levels.
 
 ## What this is
 
@@ -54,9 +57,13 @@ SDL2 for the screen and input, and your install on the SD card for the content.
 * runs a native 4-lane rhythm loop with judgement, combo, score and health
 * plays the level's song from your copy, loops it when the chart outlasts the
   track, and mixes a hit click on every judged note
+* plays the install's own menu loop from `_common/cutscene` between runs
 * draws the level's animation sheets from `keyframes.cfg` (camera keys, loop
   timing, sheet grids) over the play field
-* boots as a homebrew `.nro` from the SD card, at 720p, on stock clocks
+* runs on four hearts: four missed notes end the run, and `+` pauses and
+  resumes without dropping the song clock
+* boots as a homebrew `.nro` from the SD card, at 720p, on stock clocks, with
+  a home menu icon and a version that matches the app
 
 This is a **reimplementation, not a port**. The aim is a native feel that plays
 like the original, not a byte-for-byte reproduction: layout, timing and
@@ -66,15 +73,15 @@ followed exactly; anything hard-coded inside the original's Godot scenes is
 matched by observation.
 
 Status: pre-alpha. The engine, staging tooling, build path, song playback,
-sprite loops, title screen, difficulty select, miss feedback and results grade
-work; background layers, post-processing, pause and the remaining menu screens
-are next. See [JOURNEY.md](JOURNEY.md) for what works, what is in progress, and
-what is explicitly out of scope.
+menu music, sprite loops, title/level/difficulty/options screens, lives, pause,
+miss feedback and results grade work; background layers, post-processing, story
+cutscenes and the remaining menu screens are next. See [JOURNEY.md](JOURNEY.md)
+for what works, what is in progress, and what is explicitly out of scope.
 
 ## Progression
 
 ```
-██████████░░░░░░░░░░░░  45%   (5 of 11 milestones)
+████████████░░░░░░░░░░  55%   (6 of 11 milestones)
 ```
 
 | # | Milestone | State |
@@ -85,18 +92,21 @@ what is explicitly out of scope.
 | 4 | Scoped discovery and first data boot with 12 levels | done |
 | 5 | OGG playback on the chart clock, hit SFX | done |
 | 6 | Sprite and background rendering from your data | in progress |
-| 7 | Grading screen parity, pause, difficulty handling | in progress |
+| 7 | Grading screen parity, pause, difficulty handling | in progress (pause and difficulty done) |
 | 8 | Real hardware boot test | not started |
 | 9 | 720p / 60 fps on stock clocks, measured | not started |
-| 10 | Release build: icon, metadata, zip | not started |
-| 11 | 0.2 release | not started |
+| 10 | Release build: icon, metadata, zip | in progress (icon and metadata done) |
+| 11 | 0.3 release | done |
 
 Detailed notes, bug lists and boot logs live in [JOURNEY.md](JOURNEY.md).
 
 ## Legal
 
-* This repository contains **no copyrighted material**: no game assets, no
-  private keys, no API keys, no virtual environments, no build outputs.
+* This repository contains **no game data**: no charts, songs, level art,
+  private keys, API keys, virtual environments or build outputs. The one
+  exception is the home menu icon, a 256x256 crop of the Beat Banger grid logo
+  from SteamGridDB, included by the project owner as fair use; it is not part
+  of the MIT license and the full-resolution source is not redistributed.
 * You must supply your own legally acquired copy of Beat Banger. The staging
   tool copies files out of your installation into a folder on your SD card that
   the `.nro` reads at runtime.

@@ -166,6 +166,8 @@ int bb_keyframes_background_index(const bb_keyframes *kf, double t);
 
 enum { BB_JUDGE_PERFECT = 0, BB_JUDGE_GREAT, BB_JUDGE_GOOD, BB_JUDGE_BAD, BB_JUDGE_MISS, BB_JUDGE_COUNT };
 
+#define BB_LIVES 4
+
 typedef struct {
     int score;
     int combo;
@@ -173,10 +175,11 @@ typedef struct {
     int counts[BB_JUDGE_COUNT];
     int judged;
     int total;
-    double health;      /* 0..1, fail at 0 */
+    int lives;          /* BB_LIVES at start, one heart per missed note */
+    double health;      /* 0..1, kept for the HUD that is not life based */
     double accuracy;    /* accumulated weighted hits */
     double accuracy_max;
-    bool failed;
+    bool failed;        /* true once every life is gone */
 } bb_state;
 
 void bb_state_init(bb_state *state, int total_notes);

@@ -1,11 +1,14 @@
-/* SDL audio mixer for the level song, decoded with stb_vorbis.
+/* SDL audio mixer for the menu loop and the level song, decoded with
+ * stb_vorbis.
  *
- * The whole song is decoded once at level start and converted to the device
- * format through SDL_AudioStream. A pull callback then streams it, loops it
- * when the chart outlasts the track (the original does the same for base_level,
- * a 45 s song behind a 91 s chart), mixes hit clicks on top and reports how
- * many frames have been played. The chart clock reads that position, so notes
- * are timed against the song instead of the wall clock. */
+ * Two tracks can be resident at once: the menu songs under
+ * data/_common/cutscene are decoded once and kept, and a level song is
+ * decoded at start and replaces the active one. The mixer streams whichever
+ * track is active, loops it when the chart outlasts the music (the original
+ * does the same for base_level, a 45 s song behind a 91 s chart), mixes hit
+ * clicks on top and reports how many frames have been played. The chart clock
+ * reads that position, so notes are timed against the song instead of the
+ * wall clock. */
 #include "audio.h"
 
 #include <SDL2/SDL.h>
@@ -19,15 +22,22 @@
 #define VOICES 6
 #define CLICK_MS 45
 
+typedef struct {
+    short *data;
+    Uint32 frames;
+} track;
+
 static SDL_AudioDeviceID g_device;
 static SDL_AudioSpec g_have;
-static short *g_music;
-static Uint32 g_music_frames;
+static track g_song;
+static track g_menu;
+static track *g_active;
 static Uint32 g_cursor;
 static Uint32 g_played_frames;
-static int g_loaded;
 static int g_ready;
 static int g_playing;
+static int g_paused;
+static int g_has_menu;
 static char g_error[240];
 
 static int g_muffled;
@@ -65,11 +75,11 @@ static void mix(void *userdata, Uint8 *stream, int len)
     int frames = len / (int)sizeof(short) / (g_have.channels ? g_have.channels : 1);
     for (int i = 0; i < frames; i++) {
         int sample = 0;
-        if (g_loaded && g_cursor < g_music_frames) {
-            sample = g_music[g_cursor * 2];
+        if (g_active && g_cursor < g_active->frames) {
+            sample = g_active->data[g_cursor * 2];
             g_cursor++;
             g_played_frames++;
-            if (g_cursor >= g_music_frames) {
+            if (g_cursor >= g_active->frames) {
                 g_cursor = 0; /* loop: charts can outlast the track */
             }
         }
@@ -105,6 +115,14 @@ static void mix(void *userdata, Uint8 *stream, int len)
     }
 }
 
+static void reset_voices(void)
+{
+    for (int v = 0; v < VOICES; v++) {
+        g_voice[v] = -1;
+        g_voice_age[v] = 0;
+    }
+}
+
 int audio_init(void)
 {
     if (g_ready) {
@@ -130,9 +148,7 @@ int audio_init(void)
         snprintf(g_error, sizeof(g_error), "unexpected device format 0x%04x", g_have.format);
         g_have.format = AUDIO_S16SYS;
     }
-    for (int v = 0; v < VOICES; v++) {
-        g_voice[v] = -1;
-    }
+    reset_voices();
     SDL_PauseAudioDevice(g_device, 1);
     build_click(g_have.freq);
     g_ready = 1;
@@ -144,22 +160,25 @@ void audio_unload(void)
     if (g_ready) {
         SDL_PauseAudioDevice(g_device, 1);
     }
-    free(g_music);
-    g_music = NULL;
-    g_music_frames = 0;
-    g_loaded = 0;
+    free(g_song.data);
+    free(g_menu.data);
+    g_song.data = NULL;
+    g_song.frames = 0;
+    g_menu.data = NULL;
+    g_menu.frames = 0;
+    g_active = NULL;
+    g_has_menu = 0;
     g_cursor = 0;
     g_played_frames = 0;
     g_playing = 0;
+    g_paused = 0;
+    g_muffled = 0;
+    g_lowpass = 0.0f;
 }
 
-int audio_load(const char *ogg_path)
+/* Decodes an OGG into the device format. Caller frees. */
+static short *decode_track(const char *ogg_path, Uint32 *frames_out)
 {
-    audio_unload();
-    if (audio_init() != 0) {
-        return -1;
-    }
-
     int channels = 0;
     int rate = 0;
     short *raw = NULL;
@@ -167,7 +186,7 @@ int audio_load(const char *ogg_path)
     if (frames <= 0 || !raw || channels <= 0 || rate <= 0) {
         snprintf(g_error, sizeof(g_error), "decode %s: %d", ogg_path, frames);
         free(raw);
-        return -1;
+        return NULL;
     }
 
     SDL_AudioStream *stream = SDL_NewAudioStream(AUDIO_S16SYS, (Uint8)channels, rate, g_have.format,
@@ -175,13 +194,13 @@ int audio_load(const char *ogg_path)
     if (!stream) {
         snprintf(g_error, sizeof(g_error), "resample: %s", SDL_GetError());
         free(raw);
-        return -1;
+        return NULL;
     }
     if (SDL_AudioStreamPut(stream, raw, frames * channels * (int)sizeof(short)) != 0) {
         snprintf(g_error, sizeof(g_error), "stream put: %s", SDL_GetError());
         SDL_FreeAudioStream(stream);
         free(raw);
-        return -1;
+        return NULL;
     }
     SDL_AudioStreamFlush(stream);
     int available = SDL_AudioStreamAvailable(stream);
@@ -189,14 +208,14 @@ int audio_load(const char *ogg_path)
         snprintf(g_error, sizeof(g_error), "stream empty");
         SDL_FreeAudioStream(stream);
         free(raw);
-        return -1;
+        return NULL;
     }
     short *converted = (short *)malloc((size_t)available);
     if (!converted) {
         snprintf(g_error, sizeof(g_error), "out of memory for %d bytes", available);
         SDL_FreeAudioStream(stream);
         free(raw);
-        return -1;
+        return NULL;
     }
     int got = SDL_AudioStreamGet(stream, converted, available);
     SDL_FreeAudioStream(stream);
@@ -204,29 +223,88 @@ int audio_load(const char *ogg_path)
     if (got <= 0) {
         snprintf(g_error, sizeof(g_error), "stream get: %s", SDL_GetError());
         free(converted);
+        return NULL;
+    }
+    int frame_bytes = (int)sizeof(short) * (g_have.channels ? g_have.channels : 1);
+    *frames_out = (Uint32)got / (Uint32)frame_bytes;
+    return converted;
+}
+
+int audio_load(const char *ogg_path)
+{
+    if (audio_init() != 0) {
         return -1;
     }
-    g_music = converted;
-    int frame_bytes = (int)sizeof(short) * (g_have.channels ? g_have.channels : 1);
-    g_music_frames = (Uint32)got / (Uint32)frame_bytes;
-    g_loaded = 1;
+    Uint32 frames = 0;
+    short *data = decode_track(ogg_path, &frames);
+    if (!data) {
+        return -1;
+    }
+
+    SDL_LockAudioDevice(g_device);
+    free(g_song.data);
+    g_song.data = data;
+    g_song.frames = frames;
+    g_active = NULL;
+    g_cursor = 0;
+    g_played_frames = 0;
+    g_muffled = 0;
+    g_lowpass = 0.0f;
+    SDL_UnlockAudioDevice(g_device);
     return 0;
+}
+
+/* Loads a menu track once and keeps it next to the level song, so going back
+ * to the menu does not decode it again. Failure is not fatal: the menu simply
+ * stays silent. */
+int audio_menu_load(const char *ogg_path)
+{
+    if (audio_init() != 0) {
+        return -1;
+    }
+    Uint32 frames = 0;
+    short *data = decode_track(ogg_path, &frames);
+    if (!data) {
+        return -1;
+    }
+
+    SDL_LockAudioDevice(g_device);
+    free(g_menu.data);
+    g_menu.data = data;
+    g_menu.frames = frames;
+    g_has_menu = 1;
+    SDL_UnlockAudioDevice(g_device);
+    return 0;
+}
+
+static void start_track(track *selected)
+{
+    if (!selected || !selected->data || !g_ready) {
+        return;
+    }
+    SDL_LockAudioDevice(g_device);
+    g_active = selected;
+    g_cursor = 0;
+    g_played_frames = 0;
+    reset_voices();
+    g_muffled = 0;
+    g_lowpass = 0.0f;
+    SDL_UnlockAudioDevice(g_device);
+    SDL_PauseAudioDevice(g_device, 0);
+    g_playing = 1;
+    g_paused = 0;
 }
 
 void audio_play(void)
 {
-    if (!g_loaded || !g_ready) {
-        return;
+    start_track(&g_song);
+}
+
+void audio_menu_play(void)
+{
+    if (g_has_menu) {
+        start_track(&g_menu);
     }
-    SDL_LockAudioDevice(g_device);
-    g_cursor = 0;
-    g_played_frames = 0;
-    for (int v = 0; v < VOICES; v++) {
-        g_voice[v] = -1;
-    }
-    SDL_UnlockAudioDevice(g_device);
-    SDL_PauseAudioDevice(g_device, 0);
-    g_playing = 1;
 }
 
 void audio_stop(void)
@@ -236,11 +314,30 @@ void audio_stop(void)
     }
     SDL_PauseAudioDevice(g_device, 1);
     g_playing = 0;
+    g_paused = 0;
+}
+
+void audio_pause(void)
+{
+    if (!g_ready || !g_playing || g_paused) {
+        return;
+    }
+    SDL_PauseAudioDevice(g_device, 1);
+    g_paused = 1;
+}
+
+void audio_resume(void)
+{
+    if (!g_ready || !g_playing || !g_paused) {
+        return;
+    }
+    SDL_PauseAudioDevice(g_device, 0);
+    g_paused = 0;
 }
 
 void audio_hit(void)
 {
-    if (!g_ready || !g_playing || g_click_len == 0) {
+    if (!g_ready || !g_playing || g_paused || g_click_len == 0) {
         return;
     }
     SDL_LockAudioDevice(g_device);
@@ -266,7 +363,7 @@ void audio_set_muffled(int on)
 
 double audio_position(void)
 {
-    if (!g_loaded || !g_ready) {
+    if (!g_active || !g_ready) {
         return 0.0;
     }
     SDL_LockAudioDevice(g_device);
@@ -285,10 +382,18 @@ double audio_position(void)
 
 double audio_length(void)
 {
-    if (!g_loaded || g_have.freq <= 0) {
+    if (!g_song.data || g_have.freq <= 0) {
         return 0.0;
     }
-    return (double)g_music_frames / (double)g_have.freq;
+    return (double)g_song.frames / (double)g_have.freq;
+}
+
+double audio_menu_length(void)
+{
+    if (!g_menu.data || g_have.freq <= 0) {
+        return 0.0;
+    }
+    return (double)g_menu.frames / (double)g_have.freq;
 }
 
 int audio_rate(void)

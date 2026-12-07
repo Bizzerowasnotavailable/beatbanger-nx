@@ -24,8 +24,11 @@ SOFTWARE.
 
 This license covers the source code in this repository only. It does not grant
 any rights to Beat Banger itself, to its data files, music, artwork or
-trademarks. You must supply your own legally acquired copy of the game; the
-`.nro` reads those files at runtime and ships none of them.
+trademarks. The one exception is `nro/icon.png`, a 256x256 crop of the Beat
+Banger grid logo from SteamGridDB included by the project owner as fair use;
+that icon remains the property of its authors and is not licensed under MIT.
+You must supply your own legally acquired copy of the game; the `.nro` reads
+those files at runtime and ships none of their data.
 
 Third party components keep their own licenses:
 

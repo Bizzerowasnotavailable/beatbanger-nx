@@ -21,10 +21,11 @@ INCLUDES    := ../engine/include
 
 APP_TITLE   := Beat Banger NX
 APP_AUTHOR  := beatbanger-nx contributors
-APP_VERSION := 0.2.0
+APP_VERSION := 0.3.0
 
-# No icon: this repository ships no game art and no third party artwork.
-NO_ICON     := 1
+# 256x256 crop of the SteamGridDB grid logo, supplied by the project owner as
+# fair use. The only game artwork in this repository.
+APP_ICON    := icon.png
 
 ARCH    := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
@@ -47,6 +48,11 @@ ifneq ($(BUILD),$(notdir $(CURDIR)))
 
 export OUTPUT   := $(CURDIR)/$(TARGET)
 export TOPDIR   := $(CURDIR)
+
+# Embed both the icon and the NACP, so the home menu has a real badge and the
+# version shown there matches the string in the app.
+export NROFLAGS += --icon=$(TOPDIR)/$(APP_ICON)
+export NROFLAGS += --nacp=$(OUTPUT).nacp
 
 export VPATH    := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
                    $(foreach dir,$(DATA),$(CURDIR)/$(dir))
@@ -95,7 +101,7 @@ DEPENDS := $(OFILES:.o=.d)
 
 all: $(OUTPUT).nro
 
-$(OUTPUT).nro : $(OUTPUT).elf $(OUTPUT).nacp
+$(OUTPUT).nro : $(OUTPUT).elf $(OUTPUT).nacp $(TOPDIR)/$(APP_ICON)
 
 $(OUTPUT).elf : $(OFILES)
 

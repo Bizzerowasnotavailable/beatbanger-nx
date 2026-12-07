@@ -25,12 +25,12 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "0.2.0"
+#define BB_VERSION   "0.3.0"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define PATH_MAX_LEN 768
 
-typedef enum { VIEW_ERROR = 0, VIEW_MENU, VIEW_PLAY, VIEW_RESULTS, VIEW_TITLE, VIEW_DIFFICULTY } view_t;
+typedef enum { VIEW_ERROR = 0, VIEW_MENU, VIEW_PLAY, VIEW_RESULTS, VIEW_TITLE, VIEW_DIFFICULTY, VIEW_OPTIONS } view_t;
 
 typedef struct {
     int up, down, left, right, a, b, plus, x, y;
@@ -67,7 +67,7 @@ typedef struct {
     double freeze_time;
     int scroll_side; /* bb_scroll_mode for the play view */
     int menu_index;
-    double menu_hint_at;
+    int options_index;
 
     double song_time;
     double song_started;
@@ -76,6 +76,13 @@ typedef struct {
     int last_judgement;
     double last_judgement_at;
     int audio_loaded;
+    int paused;
+    double pause_started;
+
+    /* Menu loop kept decoded next to the level song, so returning from a run
+     * does not pay for the decode again. */
+    char menu_music_path[PATH_MAX_LEN];
+    int menu_music_ready;
 
     pad_state pad_now;
     pad_state pad_prev;
@@ -390,6 +397,61 @@ static int scan_install(app *a, int allow_manifest)
     return 0;
 }
 
+/* -------------------------------------------------------------- menu music */
+
+/* The install's non-level tracks live under data/_common/cutscene. The short
+ * lofi loop decodes fastest at boot; the long theme and the old song are
+ * fallbacks for installs that only carry one of them. */
+static int find_menu_music(app *a)
+{
+    static const char *const names[] = { "mus_lofi_2.ogg", "mus_lofi.ogg", "mus_song_old_bb.ogg" };
+    a->menu_music_path[0] = '\0';
+    if (!a->install.root || !a->install.root[0]) {
+        return -1;
+    }
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        snprintf(a->menu_music_path, sizeof(a->menu_music_path), "%s/_common/cutscene/%s", a->install.root,
+                 names[i]);
+        FILE *probe = fopen(a->menu_music_path, "rb");
+        if (!probe) {
+            continue;
+        }
+        char magic[4] = { 0 };
+        size_t got = fread(magic, 1, 4, probe);
+        fclose(probe);
+        if (got == 4 && memcmp(magic, "OggS", 4) == 0) {
+            return 0;
+        }
+    }
+    a->menu_music_path[0] = '\0';
+    return -1;
+}
+
+static void load_menu_music(app *a)
+{
+    if (a->menu_music_ready) {
+        return;
+    }
+    if (find_menu_music(a) != 0) {
+        blog("menu music: none");
+        return;
+    }
+    splash(a, "LOADING MUSIC", "MENU LOOP");
+    if (audio_menu_load(a->menu_music_path) == 0) {
+        a->menu_music_ready = 1;
+        blog("menu music: %s len=%.1fs", a->menu_music_path, audio_menu_length());
+    } else {
+        blog("menu music failed: %s", audio_error());
+    }
+}
+
+static void resume_menu_music(app *a)
+{
+    if (a->menu_music_ready) {
+        audio_menu_play();
+    }
+}
+
 /* ------------------------------------------------------------------- play */
 
 static void start_level(app *a)
@@ -429,6 +491,7 @@ static void start_level(app *a)
     }
 
     a->audio_loaded = 0;
+    a->paused = 0;
     if (level->song && level->song[0]) {
         splash(a, "LOADING MUSIC", level->title);
         double load_started = now_seconds();
@@ -438,10 +501,16 @@ static void start_level(app *a)
             blog("audio: %s len=%.1fs rate=%d ch=%d load=%.2fs", level->song, audio_length(), audio_rate(),
                  audio_channels(), now_seconds() - load_started);
         } else {
+            audio_stop();
             blog("audio failed: %s", audio_error());
         }
+    } else {
+        audio_stop();
     }
 
+    a->frozen = 0;
+    a->sprites.frozen = 0;
+    audio_set_muffled(0);
     bb_state_init(&a->state, chart->note_count);
     a->cursor = 0;
     a->last_judgement = BB_JUDGE_COUNT;
@@ -575,6 +644,16 @@ static void draw_play(app *a)
         snprintf(ready, sizeof(ready), "READY %.1f", -a->song_time);
         draw_text_centered(r, SCREEN_W / 2, 240, 3, ready, COL_DIM);
     }
+}
+
+static void draw_pause(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 5, 5, 9, 195 });
+    draw_text_centered(r, SCREEN_W / 2, 268, 6, "PAUSED", COL_TEXT);
+    draw_text_centered(r, SCREEN_W / 2, 356, 2, "+ RESUME    B LEVEL LIST", COL_TEXT);
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 }
 
 static const char *grade_for(double accuracy)
@@ -760,20 +839,28 @@ static void draw_difficulty(app *a)
         draw_text(r, 100, y, 2, names[i], i == a->chart_index ? COL_TEXT : COL_DIM);
     }
 
-    draw_text(r, 60, SCREEN_H - 72, 2, a->scroll_side ? "SCROLL SIDEWAYS" : "SCROLL DOWN", COL_DIM);
-    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A PLAY   X SCROLL   B BACK", COL_TEXT);
+    draw_text(r, 60, SCREEN_H - 72, 1, a->scroll_side ? "NOTE SCROLL: SIDEWAYS (OPTIONS)" : "NOTE SCROLL: DOWN (OPTIONS)",
+              COL_DIM);
+    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A PLAY   B BACK", COL_TEXT);
 }
 
-static const char *const MENU_ITEMS[] = { "PLAY", "OPTIONS", "MODS", "SHOP", "EXTRAS", "ACHIEVEMENTS", "QUIT" };
+typedef struct {
+    const char *label;
+    int enabled;
+} menu_row;
+
+static const menu_row MENU_ITEMS[] = {
+    { "PLAY", 1 },   { "OPTIONS", 1 },   { "MODS", 0 },   { "SHOP", 0 },
+    { "EXTRAS", 0 }, { "ACHIEVEMENTS", 0 }, { "QUIT", 0 },
+};
 #define MENU_ITEM_COUNT ((int)(sizeof(MENU_ITEMS) / sizeof(MENU_ITEMS[0])))
 
-static void draw_title(app *a)
+/* Soft stage light and blocky scenery behind the right half, the way the
+ * original's menu sits in its voxel room. Shared by the title and options
+ * screens so the menu keeps one look. */
+static void draw_stage_backdrop(SDL_Renderer *r)
 {
-    SDL_Renderer *r = a->renderer;
     fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 9, 9, 13, 255 });
-
-    /* Soft stage light and blocky scenery behind the right half, the way the
-     * original's menu sits in its voxel room. */
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     for (int i = 0; i < 14; i++) {
         int band = 320 - i * 20;
@@ -787,6 +874,12 @@ static void draw_title(app *a)
     for (unsigned i = 0; i < sizeof(blocks) / sizeof(blocks[0]); i++) {
         fill(r, blocks[i].x, blocks[i].y, blocks[i].w, blocks[i].h, (SDL_Color){ 25, 25, 33, 255 });
     }
+}
+
+static void draw_title(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    draw_stage_backdrop(r);
 
     /* Wordmark: white letters throwing a red shadow, framed by the pink and
      * orange stripes of the logo badge. */
@@ -799,13 +892,19 @@ static void draw_title(app *a)
     draw_text(r, 60, 112, 7, "BANGER", COL_TEXT);
 
     for (int i = 0; i < MENU_ITEM_COUNT; i++) {
+        int y = 210 + i * 50;
         int selected = i == a->menu_index;
-        draw_text(r, 64, 210 + i * 50, 4, MENU_ITEMS[i],
-                  selected ? COL_TEXT : (SDL_Color){ 96, 96, 112, 255 });
-    }
-
-    if (now_seconds() - a->menu_hint_at < 2.0) {
-        draw_text(r, 64, 566, 2, "NOT IN THIS BUILD YET", COL_DIM);
+        SDL_Color color = MENU_ITEMS[i].enabled ? (selected ? COL_TEXT : COL_DIM)
+                                                : (selected ? (SDL_Color){ 150, 150, 170, 255 }
+                                                            : (SDL_Color){ 82, 82, 96, 255 });
+        if (selected) {
+            draw_text(r, 40, y, 4, ">", MENU_ITEMS[i].enabled ? COL_GOOD : (SDL_Color){ 120, 120, 138, 255 });
+        }
+        draw_text(r, 64, y, 4, MENU_ITEMS[i].label, color);
+        if (!MENU_ITEMS[i].enabled) {
+            draw_text(r, 64 + text_width(MENU_ITEMS[i].label, 4) + 22, y + 12, 1, "COMING SOON",
+                      selected ? (SDL_Color){ 190, 130, 90, 255 } : (SDL_Color){ 92, 74, 60, 255 });
+        }
     }
 
     /* Icon row and build string along the bottom, as in the reference menu. */
@@ -822,6 +921,44 @@ static void draw_title(app *a)
     char footer[200];
     snprintf(footer, sizeof(footer), "beatbanger-nx %s  %d LEVELS  %s", BB_VERSION, a->install.level_count,
              a->install.root);
+    draw_text(r, SCREEN_W - 40 - text_width(footer, 1), SCREEN_H - 34, 1, footer, (SDL_Color){ 105, 105, 120, 255 });
+}
+
+static void draw_options(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    draw_stage_backdrop(r);
+
+    fill(r, 58, 40, 220, 9, (SDL_Color){ 226, 48, 74, 255 });
+    fill(r, 58, 49, 150, 5, (SDL_Color){ 255, 47, 138, 255 });
+    draw_text(r, 60, 70, 5, "OPTIONS", COL_TEXT);
+    draw_text(r, 60, 128, 1, "SETTINGS LAST FOR THIS SESSION ONLY", COL_DIM);
+
+    int y = 230;
+    if (a->options_index == 0) {
+        fill(r, 40, y - 12, SCREEN_W - 80, 50, (SDL_Color){ 22, 46, 34, 255 });
+        draw_text(r, 60, y, 3, ">", COL_GOOD);
+    }
+    draw_text(r, 100, y, 3, "NOTE SCROLL", a->options_index == 0 ? COL_TEXT : COL_DIM);
+    draw_text(r, 620, y, 3, a->scroll_side ? "SIDEWAYS" : "DOWN", COL_GOOD);
+
+    draw_text(r, 100, y + 34, 1,
+              a->scroll_side ? "ONE LINE WITH A SINGLE TARGET IN THE MIDDLE"
+                             : "FOUR LANES AT THE BOTTOM, NOTES FALLING DOWN",
+              COL_DIM);
+
+    y = 350;
+    if (a->options_index == 1) {
+        fill(r, 40, y - 12, SCREEN_W - 80, 50, (SDL_Color){ 22, 46, 34, 255 });
+        draw_text(r, 60, y, 3, ">", COL_GOOD);
+    }
+    draw_text(r, 100, y, 3, "BACK", a->options_index == 1 ? COL_TEXT : COL_DIM);
+
+    draw_text(r, 60, SCREEN_H - 72, 1, "THE SCROLL CHOICE USED TO LIVE ON THE DIFFICULTY SCREEN", COL_DIM);
+    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A CHANGE   B BACK   + QUIT", COL_TEXT);
+
+    char footer[120];
+    snprintf(footer, sizeof(footer), "beatbanger-nx %s", BB_VERSION);
     draw_text(r, SCREEN_W - 40 - text_width(footer, 1), SCREEN_H - 34, 1, footer, (SDL_Color){ 105, 105, 120, 255 });
 }
 
@@ -1019,8 +1156,13 @@ int main(int argc, char **argv)
         }
     }
 
+    if (a.view == VIEW_MENU && !a.selftest) {
+        load_menu_music(&a);
+    }
+
     if (a.view == VIEW_MENU) {
         a.view = VIEW_TITLE;
+        resume_menu_music(&a);
     }
 
     int running = 1;
@@ -1033,7 +1175,8 @@ int main(int argc, char **argv)
         }
         poll_pad(&a);
 
-        if (pressed(a.pad_now.plus, a.pad_prev.plus)) {
+        /* In play, + is pause/resume; everywhere else it is the quit button. */
+        if (pressed(a.pad_now.plus, a.pad_prev.plus) && a.view != VIEW_PLAY) {
             running = 0;
         }
 
@@ -1058,14 +1201,40 @@ int main(int argc, char **argv)
                 if (a.menu_index == 0) {
                     a.chart_index = 0;
                     a.view = VIEW_MENU;
-                } else if (a.menu_index == MENU_ITEM_COUNT - 1) {
-                    running = 0;
-                } else {
-                    a.menu_hint_at = now_seconds();
+                } else if (a.menu_index == 1) {
+                    a.options_index = 0;
+                    a.view = VIEW_OPTIONS;
                 }
             }
             if (a.view == VIEW_TITLE) {
                 draw_title(&a);
+            }
+            break;
+
+        case VIEW_OPTIONS:
+            if (pressed(a.pad_now.up, a.pad_prev.up)) {
+                a.options_index = 0;
+            }
+            if (pressed(a.pad_now.down, a.pad_prev.down)) {
+                a.options_index = 1;
+            }
+            if (pressed(a.pad_now.left, a.pad_prev.left) || pressed(a.pad_now.right, a.pad_prev.right)) {
+                if (a.options_index == 0) {
+                    a.scroll_side = !a.scroll_side;
+                }
+            }
+            if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                if (a.options_index == 0) {
+                    a.scroll_side = !a.scroll_side;
+                } else {
+                    a.view = VIEW_TITLE;
+                }
+            }
+            if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                a.view = VIEW_TITLE;
+            }
+            if (a.view == VIEW_OPTIONS) {
+                draw_options(&a);
             }
             break;
 
@@ -1107,9 +1276,6 @@ int main(int argc, char **argv)
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 a.view = VIEW_MENU;
             }
-            if (pressed(a.pad_now.x, a.pad_prev.x)) {
-                a.scroll_side = !a.scroll_side;
-            }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
                 start_level(&a);
             }
@@ -1121,49 +1287,79 @@ int main(int argc, char **argv)
 
         case VIEW_PLAY: {
             const bb_level *level = current_level(&a);
-            {
-                double elapsed = now_seconds() - a.song_started;
-                if (a.audio_loaded && elapsed > 1.5 && audio_position() <= 0.01) {
+            if (pressed(a.pad_now.plus, a.pad_prev.plus)) {
+                a.paused = !a.paused;
+                if (a.paused) {
+                    a.pause_started = now_seconds();
+                    audio_pause();
+                    blog("paused at %.2f", a.song_time);
+                } else {
+                    /* Wall-clock fallback only: the song clock freezes itself
+                     * while the device is paused. */
+                    a.song_started += now_seconds() - a.pause_started;
+                    audio_resume();
+                    blog("resumed at %.2f", a.song_time);
+                }
+            }
+            if (a.paused) {
+                if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                    a.paused = 0;
+                    a.frozen = 0;
+                    a.sprites.frozen = 0;
                     a.audio_loaded = 0;
-                    blog("audio stalled, falling back to the clock");
+                    audio_set_muffled(0);
+                    audio_stop();
+                    resume_menu_music(&a);
+                    a.view = VIEW_MENU;
                 }
-                a.song_time = (a.audio_loaded ? audio_position() : elapsed) - (level ? level->song_offset : 0.0);
-            }
-            if (a.selftest && a.song_time >= 0.0) {
-                bb_chart *chart = &a.chartset.charts[a.chart_index];
-                while (a.cursor < chart->note_count && (double)chart->notes[a.cursor].t <= a.song_time) {
-                    int lane = chart->notes[a.cursor].lane & 3;
-                    try_hit(&a, lane);
-                    if (!a.judged[a.cursor]) {
-                        a.judged[a.cursor] = 1;
-                        bb_state_miss(&a.state);
-                        a.last_judgement = BB_JUDGE_MISS;
-                        a.last_judgement_at = now_seconds();
-                        a.miss_lane = lane;
-                        a.miss_at = a.last_judgement_at;
-                        a.frozen = 1;
-                        a.freeze_time = a.song_time;
-                        a.sprites.frozen = 1;
-                        audio_set_muffled(1);
+            } else {
+                {
+                    double elapsed = now_seconds() - a.song_started;
+                    if (a.audio_loaded && elapsed > 1.5 && audio_position() <= 0.01) {
+                        a.audio_loaded = 0;
+                        blog("audio stalled, falling back to the clock");
                     }
-                    a.cursor++;
+                    a.song_time = (a.audio_loaded ? audio_position() : elapsed) - (level ? level->song_offset : 0.0);
                 }
-                if (a.song_time >= a.selftest_log) {
-                    blog("selftest t=%.1f cursor=%d score=%d combo=%d acc=%.1f", a.song_time, a.cursor,
-                         a.state.score, a.state.combo, bb_state_accuracy(&a.state) * 100.0);
-                    a.selftest_log = a.song_time + 2.0;
-                }
-            }
-            if (a.song_time >= 0.0) {
-                for (int lane = 0; lane < 4; lane++) {
-                    if (pressed(a.pad_now.lane[lane], a.pad_prev.lane[lane])) {
+                if (a.selftest && a.song_time >= 0.0) {
+                    bb_chart *chart = &a.chartset.charts[a.chart_index];
+                    while (a.cursor < chart->note_count && (double)chart->notes[a.cursor].t <= a.song_time) {
+                        int lane = chart->notes[a.cursor].lane & 3;
                         try_hit(&a, lane);
+                        if (!a.judged[a.cursor]) {
+                            a.judged[a.cursor] = 1;
+                            bb_state_miss(&a.state);
+                            a.last_judgement = BB_JUDGE_MISS;
+                            a.last_judgement_at = now_seconds();
+                            a.miss_lane = lane;
+                            a.miss_at = a.last_judgement_at;
+                            a.frozen = 1;
+                            a.freeze_time = a.song_time;
+                            a.sprites.frozen = 1;
+                            audio_set_muffled(1);
+                        }
+                        a.cursor++;
+                    }
+                    if (a.song_time >= a.selftest_log) {
+                        blog("selftest t=%.1f cursor=%d score=%d combo=%d acc=%.1f", a.song_time, a.cursor,
+                             a.state.score, a.state.combo, bb_state_accuracy(&a.state) * 100.0);
+                        a.selftest_log = a.song_time + 2.0;
                     }
                 }
+                if (a.song_time >= 0.0) {
+                    for (int lane = 0; lane < 4; lane++) {
+                        if (pressed(a.pad_now.lane[lane], a.pad_prev.lane[lane])) {
+                            try_hit(&a, lane);
+                        }
+                    }
+                }
+                update_play(&a);
             }
-            update_play(&a);
             if (a.view == VIEW_PLAY) {
                 draw_play(&a);
+                if (a.paused) {
+                    draw_pause(&a);
+                }
             }
             break;
         }
@@ -1181,6 +1377,7 @@ int main(int argc, char **argv)
                 start_level(&a);
             }
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                resume_menu_music(&a);
                 a.view = VIEW_MENU;
             }
             if (a.view == VIEW_RESULTS) {
@@ -1192,18 +1389,18 @@ int main(int argc, char **argv)
         SDL_RenderPresent(a.renderer);
     }
 
-    if (a.pad) {
-        SDL_GameControllerClose(a.pad);
-    }
+    blog("exit");
+    bb_sprites_unload(&a.sprites);
     if (a.thumb) {
         SDL_DestroyTexture(a.thumb);
+    }
+    audio_unload();
+    if (a.pad) {
+        SDL_GameControllerClose(a.pad);
     }
     SDL_DestroyRenderer(a.renderer);
     SDL_DestroyWindow(a.window);
     SDL_Quit();
-    blog("exit");
-    bb_sprites_unload(&a.sprites);
-    audio_unload();
     bb_arena_destroy(&a.arena);
     bb_arena_destroy(&a.play_arena);
     return 0;

@@ -4,28 +4,112 @@ Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
 Target: **720p, stock clocks, homebrew `.nro`**, original game data loaded from
-the user's own copy. Nothing copyrighted goes into this repository.
+the user's own copy. No game data is committed; the one exception is the
+credited home menu icon added in 0.3.0.
 
 ## Next in line
 
-Queue after 0.2.0. None of this is started yet.
+Queue after 0.3.0. None of this is started yet.
 
-1. **Main menu cleanup, part two** — every entry except `PLAY` and `OPTIONS`
-   becomes a disabled `COMING SOON` row, and the note scroll choice moves out of
-   the difficulty screen into the new `OPTIONS` screen.
-2. **Main menu music** — the install carries non-level tracks under
-   `data/_common/cutscene/` (`mus_lofi.ogg`, `mus_lofi_2.ogg`,
-   `mus_song_old_bb.ogg`); play one on the menu and swap to the level song on
-   start.
-3. **Story cutscenes** — levels ship `cutscene/{pre,post}/shots/*.png` plus
+1. **Story cutscenes** — levels ship `cutscene/{pre,post}/shots/*.png` plus
    `script.cfg` and a `video/*.ogv`; there is no Theora decoder here, so this
-   needs either a script-driven PNG player or an explicit skip.
-4. **Lives** — four notes may be missed, one heart each, and the failure state
-   follows the hearts instead of the fractional health bar.
-5. **Start button pauses** — `+` currently quits from every screen; in play it
-   should pause (song, chart clock and art frozen) and resume, without crashing.
-6. **NRO identity** — a real icon instead of `NO_ICON`, and a version the home
-   menu and the app both show.
+   needs either a script-driven PNG player or an explicit skip. This is the
+   largest remaining gameplay gap.
+2. **Background layers and post-processing** — `keyframes.cfg` background
+   tracks parse but no shipped level uses one, and the retail grading/shader
+   pass has no counterpart here.
+3. **Song selection parity** — the level list is functional, not the retail
+   select screen.
+4. **Settings that persist** — `OPTIONS` owns the note scroll choice now, but
+   it resets each boot. Note offset, song offset and volume are still fixed in
+   code and are not adjustable.
+5. **Hardware testing** — everything so far is emulator-only. Watch
+   `opendir` on a real SD card (`DT_UNKNOWN`) and the audio callback under load.
+6. **Release packaging** — the icon and NACP are in the NRO, but there is no
+   zip or reproducible release artifact beyond the workflow.
+
+---
+
+## 2026-12-07 — 0.3.0: menu music, lives, pause, options and a real icon
+
+The menu now behaves like a menu, a run can be lost, `+` stops the song instead
+of the app, and the home menu finally has a badge. Level content is still read
+only from the user's install.
+
+### Main menu cleanup
+
+* Rows other than `PLAY` and `OPTIONS` are disabled and carry a `COMING SOON`
+  label when highlighted. `QUIT` stays disabled too: `+` is the quit path, as
+  the footer says.
+* `OPTIONS` is a real screen. It owns the `NOTE SCROLL` choice (down or
+  sideways) with left/right or `A`, plus a `BACK` row.
+* The difficulty screen no longer toggles scroll on `X`; it shows the current
+  mode and plays with `A`. `B` still goes back.
+* Selecting a disabled row does nothing, rather than flashing a hint under the
+  list.
+
+### Menu music
+
+`audio.c` now holds two decoded tracks: the level song and one menu loop. The
+menu loop is decoded once from `data/_common/cutscene/` and kept resident, so
+returning from results does not pay for the decode again.
+
+* `mus_lofi_2.ogg` is preferred (34 s, fastest of the three to decode), then
+  `mus_lofi.ogg` (91 s), then `mus_song_old_bb.ogg` (15 s).
+* Starting a level swaps the active track to its own OGG; returning to the menu
+  from results, or quitting a paused run, swaps back to the menu loop.
+* If `_common` is missing from the user's copy, the menu is silent and the log
+  says so; nothing else changes.
+* The level track keeps its old loop-at-end behaviour, so `base_level` still
+  runs a 45 s song under a 91 s chart.
+
+### Lives
+
+* `bb_state` gained `lives`, initialised to `BB_LIVES` (4).
+* Every missed note costs one heart; a hit never gives one back, and the run
+  fails when the fourth heart goes. The fractional `health` value still moves
+  for the engine's own numbers, but it can no longer fail the player.
+* The four HUD hearts now read `lives` directly instead of rounding health into
+  quarters.
+
+### Pause
+
+* In play, `+` freezes the song device, the chart clock and the art, and draws
+  a `PAUSED` overlay. `+` again resumes from the same sample; the wall-clock
+  fallback is shifted by the paused duration.
+* `B` in the pause overlay abandons the run back to the level list and starts
+  the menu loop again. Outside play, `+` still quits.
+* Cleanup order was fixed while here: sprite textures, the thumbnail, audio and
+  the controller are released before `SDL_Quit`, not after it.
+
+### NRO identity
+
+* `nro/icon.png` is a 256x256 crop of the Beat Banger grid logo from
+  SteamGridDB, supplied by the project owner as fair use. It is the only game
+  artwork in the repository; the full-resolution source stays outside the repo
+  and the icon is excluded from the MIT license.
+* The Makefile now passes `--icon` and `--nacp` to `elf2nro`, with the icon as
+  an explicit NRO dependency, so an icon-only change still rebuilds the NRO.
+* The NACP carries title, author and `0.3.0`; `BB_VERSION` and `APP_VERSION`
+  are both 0.3.0, so the home menu and the footer agree.
+
+### Verified
+
+* `python tools/bbforge.py build`: exit 0, `dist/beatbanger-nx.nro` 7.3 MiB.
+* NRO asset section parsed by hand: `ASET` header, PNG icon, 16 KiB NACP with
+  title `Beat Banger NX`, author and version `0.3.0`.
+* User play test in Eden: reported the build works; no screenshot was used as
+  evidence, as agreed.
+* The SteamGridDB icon replaced the placeholder after that play test. The NRO
+  was rebuilt and its asset section parsed again; only the icon differs from
+  the build the user played. The final NRO is the one copied to Eden.
+* Not verified: nothing has run on a Switch yet. The menu loop is logged as
+  loaded and looping; its loudness and fit still need a human ear.
+
+### What is left
+
+See the queue above: cutscenes, background layers/post-processing, retail song
+select, persisted settings, hardware testing and release packaging.
 
 ---
 

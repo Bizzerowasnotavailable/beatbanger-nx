@@ -24,6 +24,7 @@ void bb_state_init(bb_state *state, int total_notes)
     memset(state, 0, sizeof(*state));
     state->total = total_notes;
     state->health = 1.0;
+    state->lives = BB_LIVES;
 }
 
 static void add_hit(bb_state *state, int judgement, double weight, int score)
@@ -70,9 +71,8 @@ int bb_state_judge(bb_state *state, double delta)
     if (state->health > 1.0) {
         state->health = 1.0;
     }
-    if (state->health <= 0.0) {
+    if (state->health < 0.0) {
         state->health = 0.0;
-        state->failed = true;
     }
     return judgement;
 }
@@ -84,8 +84,16 @@ void bb_state_miss(bb_state *state)
     state->combo = 0;
     state->accuracy_max += 1.0;
     state->health += HEALTH_MISS;
-    if (state->health <= 0.0) {
+    if (state->health < 0.0) {
         state->health = 0.0;
+    }
+    /* The play screen runs on hearts, not on the fractional health bar: four
+     * missed notes end the run, one heart each. Health still moves so the
+     * engine keeps the same numbers, but it never fails the player. */
+    if (state->lives > 0) {
+        state->lives--;
+    }
+    if (state->lives == 0 && state->total > 0) {
         state->failed = true;
     }
 }

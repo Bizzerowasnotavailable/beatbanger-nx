@@ -47,4 +47,7 @@ rust/**/target/
 # Reference screenshots of the retail game never enter the repo
 screens/
 
+# Source art for nro/icon.png (SteamGridDB); only the 256x256 crop is tracked.
+/icon-grid.png
+
 rust/**/Cargo.lock
