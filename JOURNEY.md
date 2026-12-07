@@ -3,6 +3,18 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — roadmap reworked
+
+* **Menu parity is NOT done**: milestone 9 ("Menu parity: settings, level select,
+  pause") moved back to `not started`. Volume tabs / coming-soon (milestone 10)
+  stays done.
+* **New upcoming milestones**: extras menu, shop, mod support, splash screens,
+  complete main menu, correct main menu music, ranks, track unlocks, settings
+  saved on a file — all `not started`.
+* **Progress**: 8 of 22 milestones done (36%). Full list lives in README.md.
+
+---
+
 ## 2026-12-07 — 4.9: skip base pack during level scan
 
 * **Scan filter**: `collect_levels()` in `bb_scan.c` now skips the `base` pack

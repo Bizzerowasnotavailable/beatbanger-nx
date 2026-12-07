@@ -83,7 +83,7 @@ for what works, what is in progress, and what is explicitly out of scope.
 Progress across 13 milestones:
 
 ```
-██████████████████████████░░░░  62%   (8 of 13 milestones)
+██████████░░░░░░░░░░░░░░░░░░░  36%   (8 of 22 milestones)
 ```
 
 | # | Milestone | State |
@@ -96,11 +96,20 @@ Progress across 13 milestones:
 | 6 | Sprite and background rendering from your data | ✅ done |
 | 7 | Grading screen, difficulty handling | ✅ done |
 | 8 | Pause menu with 3-2-1 resume countdown | ✅ done |
-| 9 | Menu parity: settings, level select, pause, volume tabs, coming-soon | ✅ done |
-| 10 | Cutscene implementation (`_common/cutscene` menu loop) | 🔲 not started |
-| 11 | Fix climax audio (Vorbis sync with `.ogv` video) | 🔲 not started |
-| 12 | Correct main menu music | 🔲 not started |
-| 13 | Real hardware boot test | 🔲 not started |
+| 9 | Menu parity: settings, level select, pause | 🔲 not started |
+| 10 | Volume tabs (L/R), coming-soon marking | ✅ done |
+| 11 | Extras menu | 🔲 not started |
+| 12 | Shop | 🔲 not started |
+| 13 | Mod support | 🔲 not started |
+| 14 | Splash screens | 🔲 not started |
+| 15 | Complete main menu | 🔲 not started |
+| 16 | Correct main menu music | 🔲 not started |
+| 17 | Cutscene implementation (`_common/cutscene` menu loop) | 🔲 not started |
+| 18 | Fix climax audio (Vorbis sync with `.ogv` video) | 🔲 not started |
+| 19 | Ranks | 🔲 not started |
+| 20 | Track unlocks | 🔲 not started |
+| 21 | Settings saved on a file | 🔲 not started |
+| 22 | Real hardware boot test | 🔲 not started |
 
 Detailed notes, bug lists and boot logs live in [JOURNEY.md](JOURNEY.md).
 
