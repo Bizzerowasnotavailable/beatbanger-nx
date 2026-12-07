@@ -6,6 +6,27 @@ on top.
 Target: **720p, stock clocks, homebrew `.nro`**, original game data loaded from
 the user's own copy. Nothing copyrighted goes into this repository.
 
+## Next in line
+
+Queue after 0.2.0. None of this is started yet.
+
+1. **Main menu cleanup, part two** — every entry except `PLAY` and `OPTIONS`
+   becomes a disabled `COMING SOON` row, and the note scroll choice moves out of
+   the difficulty screen into the new `OPTIONS` screen.
+2. **Main menu music** — the install carries non-level tracks under
+   `data/_common/cutscene/` (`mus_lofi.ogg`, `mus_lofi_2.ogg`,
+   `mus_song_old_bb.ogg`); play one on the menu and swap to the level song on
+   start.
+3. **Story cutscenes** — levels ship `cutscene/{pre,post}/shots/*.png` plus
+   `script.cfg` and a `video/*.ogv`; there is no Theora decoder here, so this
+   needs either a script-driven PNG player or an explicit skip.
+4. **Lives** — four notes may be missed, one heart each, and the failure state
+   follows the hearts instead of the fractional health bar.
+5. **Start button pauses** — `+` currently quits from every screen; in play it
+   should pause (song, chart clock and art frozen) and resume, without crashing.
+6. **NRO identity** — a real icon instead of `NO_ICON`, and a version the home
+   menu and the app both show.
+
 ---
 
 ## 2026-12-07 — 0.2.0: play view, main menu, animation driven by the notes
