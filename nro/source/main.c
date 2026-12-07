@@ -124,7 +124,7 @@ static void log_open(void)
     }
     fclose(handle);
     g_log_ready = 1;
-    blog("beatbanger-nx 0.1.9");
+    blog("beatbanger-nx 0.1.10");
 }
 
 /* ------------------------------------------------------------------ util */
