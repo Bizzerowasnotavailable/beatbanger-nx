@@ -3,6 +3,17 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 4.1: audio hold-frame fix (audio not lost when video reads ahead)
+
+* **Audio**: `video_audio_decode_to()` now holds decoded frames whose PTS exceeds
+  the current video time instead of discarding them. Previously, when the video
+  decode loop read ahead past the audio timestamp, packets were freed and the
+  audio was lost. Held frames are queued once `t` advances past their PTS, so
+  climax audio plays correctly including when SKIP TO ENDING is used.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `4.1`.
+
+---
+
 ## 2026-12-07 — 4.0: .ogv climax video with audio, SKIP TO ENDING, version bump
 
 The ending now plays the level's actual `.ogv` climax clip with synchronized
