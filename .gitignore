@@ -44,4 +44,7 @@ Thumbs.db
 
 # --- Rust spike ---------------------------------------------------------------
 rust/**/target/
+# Reference screenshots of the retail game never enter the repo
+screens/
+
 rust/**/Cargo.lock
