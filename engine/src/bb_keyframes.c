@@ -169,7 +169,12 @@ int bb_keyframes_load(bb_arena *arena, const char *path, bb_keyframes *out)
         memset(&key, 0, sizeof(key));
         key.scale_x = 1.0f;
         key.scale_y = 1.0f;
+        key.speed = 0.5f;
         key.timestamp = bb_vnum(bb_obj_get(item, "timestamp"), 0.0);
+        key.speed = (float)bb_vnum(bb_obj_get(item, "speed"), key.speed);
+        if (key.speed < 0.0f) {
+            key.speed = 0.0f;
+        }
         read_vec2(bb_obj_get(item, "position"), &key.x, &key.y);
         if (!read_vec2(bb_obj_get(item, "scale"), &key.scale_x, &key.scale_y)) {
             key.scale_x = 1.0f;
@@ -251,8 +256,10 @@ int bb_keyframes_frame(const bb_kf_loop *loop, double t, double bpm)
     if (since < 0.0) {
         since = 0.0;
     }
-    double beat = 60.0 / bpm;
-    int frame = (int)floor(since / beat);
+    /* The sheet plays one full cycle per beat: the game runs the animation on
+     * every note, so the frames split the beat between them. */
+    double step = (60.0 / bpm) / (double)loop->total;
+    int frame = (int)floor(since / step);
     frame %= loop->total;
     if (frame < 0) {
         frame = 0;
@@ -280,31 +287,39 @@ void bb_keyframes_camera_at(const bb_keyframes *kf, double t, float *x, float *y
     if (!kf || kf->camera_count == 0) {
         return;
     }
-    if (t <= kf->camera[0].timestamp) {
-        *x = kf->camera[0].x;
-        *y = kf->camera[0].y;
-        *scale_x = kf->camera[0].scale_x;
-        *scale_y = kf->camera[0].scale_y;
-        return;
-    }
+    /* Keys hold: the pose belongs to a key at its timestamp, reached with a
+     * short move that starts `speed` seconds earlier. Without this the camera
+     * crawls across the whole gap between keys instead of hitting the beat. */
+    int prev = 0;
+    int next = -1;
     for (int i = 1; i < kf->camera_count; i++) {
-        const bb_kf_camera *a = &kf->camera[i - 1];
-        const bb_kf_camera *b = &kf->camera[i];
-        if (t > b->timestamp) {
-            continue;
+        if (t >= kf->camera[i].timestamp) {
+            prev = i;
+        } else {
+            next = i;
+            break;
         }
-        double span = b->timestamp - a->timestamp;
-        float u = span > 0.0 ? (float)((t - a->timestamp) / span) : 1.0f;
-        u = smooth(u);
-        *x = a->x + (b->x - a->x) * u;
-        *y = a->y + (b->y - a->y) * u;
-        *scale_x = a->scale_x + (b->scale_x - a->scale_x) * u;
-        *scale_y = a->scale_y + (b->scale_y - a->scale_y) * u;
+    }
+    if (next < 0) {
+        const bb_kf_camera *last = &kf->camera[kf->camera_count - 1];
+        *x = last->x;
+        *y = last->y;
+        *scale_x = last->scale_x;
+        *scale_y = last->scale_y;
         return;
     }
-    const bb_kf_camera *last = &kf->camera[kf->camera_count - 1];
-    *x = last->x;
-    *y = last->y;
-    *scale_x = last->scale_x;
-    *scale_y = last->scale_y;
+
+    const bb_kf_camera *from = &kf->camera[prev];
+    const bb_kf_camera *to = &kf->camera[next];
+    double start = to->timestamp - (double)to->speed;
+    if (start < from->timestamp) {
+        start = from->timestamp;
+    }
+    double span = to->timestamp - start;
+    float u = span > 0.0 ? (float)((t - start) / span) : 1.0f;
+    u = smooth(u);
+    *x = from->x + (to->x - from->x) * u;
+    *y = from->y + (to->y - from->y) * u;
+    *scale_x = from->scale_x + (to->scale_x - from->scale_x) * u;
+    *scale_y = from->scale_y + (to->scale_y - from->scale_y) * u;
 }

@@ -127,6 +127,7 @@ typedef struct {
     double timestamp;
     float x, y;
     float scale_x, scale_y;
+    float speed; /* seconds the move into this key takes */
 } bb_kf_camera;
 
 typedef struct {
@@ -148,9 +149,12 @@ typedef struct {
 int bb_keyframes_load(bb_arena *arena, const char *path, bb_keyframes *out);
 /* Index of the loop active at `t`, or -1 when the level has none. */
 int bb_keyframes_loop_index(const bb_keyframes *kf, double t);
-/* Frame inside a loop, stepping one frame per beat at `bpm`. */
+/* Frame inside a loop: the sheet runs one full cycle per beat at `bpm`, so the
+ * game's animation keeps time with the notes. */
 int bb_keyframes_frame(const bb_kf_loop *loop, double t, double bpm);
-/* Camera at `t`, interpolated between keys; identity when there are none. */
+/* Camera at `t`. Each key's pose is reached at its timestamp after a short
+ * move over its `speed`, and held until the next key moves; identity when the
+ * level has no keys. */
 void bb_keyframes_camera_at(const bb_keyframes *kf, double t, float *x, float *y, float *scale_x, float *scale_y);
 /* Index of the background layer active at `t`, or -1. */
 int bb_keyframes_background_index(const bb_keyframes *kf, double t);
