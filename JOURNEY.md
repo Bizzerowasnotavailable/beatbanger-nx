@@ -3,6 +3,20 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 5.4: vector text sits on the old baseline again
+
+* **Cause**: the vector face was drawn with `y` at the top of the em box, while
+  the bitmap font it replaced put ink flush with `y`. Every string therefore
+  sat a few pixels low, which showed up as lane glyphs hanging under the notes
+  and pause rows out of step with their highlight slab.
+* **Fix**: `text.c` now measures the cap height at each size and shifts the
+  box up by `ascent - cap`, so the caps start exactly where the bitmap ink
+  used to. The offset is cached per size, and nothing else in the layouts had
+  to move.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.4`.
+
+---
+
 ## 2026-12-07 — 5.3: global ranks, retail volume order
 
 * **Rank is global now**: the select screen used to read `RANK` off the level

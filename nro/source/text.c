@@ -102,6 +102,33 @@ static float scale_for(int scale)
     return stbtt_ScaleForPixelHeight(&g_font, scale * TEXT_PX_PER_SCALE);
 }
 
+/* The old bitmap font put its ink flush with `y`; a vector face hangs the cap
+ * height below the em box top, so every string would sit a few pixels too low.
+ * Shift the box up by ascent minus cap height and the layouts line up again
+ * (the lane glyphs on the notes, the pause rows, every line of text). */
+static int top_offset(int scale)
+{
+    enum { OFFSET_CACHE = 32 };
+    static int cached[OFFSET_CACHE];
+    static int known[OFFSET_CACHE];
+    if (scale > 0 && scale < OFFSET_CACHE && known[scale]) {
+        return cached[scale];
+    }
+
+    float s = scale_for(scale);
+    int x0, y0, x1, y1;
+    stbtt_GetCodepointBitmapBox(&g_font, 'H', s, s, &x0, &y0, &x1, &y1);
+    int ascent_units, descent_units, gap_units;
+    stbtt_GetFontVMetrics(&g_font, &ascent_units, &descent_units, &gap_units);
+    int ascent = (int)ceilf((float)ascent_units * s);
+    int offset = -y0 - ascent - TEXT_PAD;
+    if (scale > 0 && scale < OFFSET_CACHE) {
+        cached[scale] = offset;
+        known[scale] = 1;
+    }
+    return offset;
+}
+
 int bb_text_width(const char *text, int scale)
 {
     if (!text || !*text || scale <= 0) {
@@ -259,7 +286,7 @@ void bb_text_draw(SDL_Renderer *renderer, int x, int y, int scale, const char *t
 
     SDL_SetTextureColorMod(entry->texture, color.r, color.g, color.b);
     SDL_SetTextureAlphaMod(entry->texture, color.a);
-    SDL_Rect dst = { x, y - TEXT_PAD, entry->width, entry->height };
+    SDL_Rect dst = { x, y + top_offset(scale), entry->width, entry->height };
     SDL_RenderCopy(renderer, entry->texture, NULL, &dst);
     SDL_SetTextureColorMod(entry->texture, 255, 255, 255);
     SDL_SetTextureAlphaMod(entry->texture, 255);
