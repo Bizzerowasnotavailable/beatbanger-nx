@@ -22,23 +22,29 @@ jobs:
       DEVKITPRO: /opt/devkitpro
 
     steps:
-      # The devkitA64 image is Debian based and keeps devkitPro's packages in
-      # its own self-contained pacman under /opt/devkitpro/pacman; plain
-      # `pacman` is not on PATH, which is what failed the v0.1.9 run.
+      # The devkitA64 image already ships libnx and the Switch portlibs, so
+      # nothing is installed unless an archive is really missing. Its
+      # dkp-pacman cannot sync in CI right now (pkg.devkitpro.org answers 403
+      # to the database fetch), which is why a hard `pacman -Syu` is not used.
       - name: Toolchain and portlibs
         run: |
           set -eu
-          PACMAN="$(command -v dkp-pacman || true)"
-          if [ -z "$PACMAN" ]; then PACMAN=/opt/devkitpro/pacman/bin/pacman; fi
-          "$PACMAN" -Syyu --noconfirm
-          "$PACMAN" -S --needed --noconfirm \
-            switch-sdl2 switch-sdl2_image switch-mesa switch-libdrm_nouveau
-          "$PACMAN" -Q switch-sdl2 switch-sdl2_image switch-mesa switch-libdrm_nouveau
+          test -f "$DEVKITPRO/libnx/switch_rules"
+          missing=""
+          for lib in libSDL2.a libSDL2main.a libSDL2_image.a libpng16.a \
+                     libjpeg.a libwebp.a libEGL.a libglapi.a libdrm_nouveau.a; do
+            [ -f "$DEVKITPRO/portlibs/switch/lib/$lib" ] || missing="$missing $lib"
+          done
+          if [ -n "$missing" ]; then
+            echo "portlibs missing:$missing - trying dkp-pacman" >&2
+            PACMAN="$(command -v dkp-pacman || echo /opt/devkitpro/pacman/bin/pacman)"
+            "$PACMAN" -S --needed --noconfirm \
+              switch-sdl2 switch-sdl2_image switch-mesa switch-libdrm_nouveau
+          fi
           if ! command -v git >/dev/null 2>&1; then
             apt-get update && apt-get install -y --no-install-recommends git
           fi
           make --version | head -1
-          test -f "$DEVKITPRO/libnx/switch_rules"
 
       - name: Checkout
         uses: actions/checkout@v4
