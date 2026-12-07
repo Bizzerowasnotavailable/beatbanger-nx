@@ -1,0 +1,21 @@
+/* Song playback and hit sounds for the Switch front end.
+ *
+ * The engine stays platform free: this file owns SDL audio, the OGG decode and
+ * the play position the chart clock runs on. */
+#ifndef BB_AUDIO_H
+#define BB_AUDIO_H
+
+int audio_init(void);
+int audio_load(const char *ogg_path);
+void audio_play(void);
+void audio_stop(void);
+void audio_unload(void);
+void audio_hit(void);
+
+double audio_position(void);
+double audio_length(void);
+int audio_rate(void);
+int audio_channels(void);
+const char *audio_error(void);
+
+#endif

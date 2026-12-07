@@ -8,6 +8,47 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — 0.1.6: the song plays, and the chart is timed to it
+
+Milestone 5. The port was silent; now the level's own OGG is the clock.
+
+### What changed
+
+* `nro/source/audio.c` (new): stb_vorbis 1.25 (public domain, vendored as
+  `nro/source/stb_vorbis.c`) decodes the level song once at start,
+  `SDL_AudioStream` converts it to the 48 kHz stereo device format, and a
+  hardware pull callback streams it. Decoding a 45 s track takes 1.6 s on the
+  emulated CPU, behind a `LOADING MUSIC` splash.
+* The chart clock reads `audio_position()` — frames actually played — instead of
+  the wall clock, so notes are timed to the song. If the device never advances
+  within 1.5 s the play loop falls back to the clock and logs it.
+* The track loops at end of stream: `base_level` is a 45.3 s song behind a
+  91.1 s chart and the original loops too. The played-frame counter keeps
+  counting across the loop point, so the chart does not restart.
+* Hit SFX: a 1.05 kHz, 45 ms exponentially decaying click is synthesized at
+  runtime and mixed over the music from six voice slots on each successful
+  judgement. No audio samples are shipped in the repository.
+
+### Verified in Eden
+
+```
+[  2750] audio: .../base_level/audio/base_jam.ogg len=45.3s rate=48000 ch=2 load=1.57s
+[  2762] start level=base_level chart=Primary notes=81 dur=91.1
+[  2846] selftest t=0.1 cursor=1 score=200 combo=1 acc=75.0
+[ 52956] selftest t=50.2 cursor=39 score=11600 combo=39 acc=99.4
+[ 93056] selftest t=90.3 cursor=81 score=24200 combo=81 acc=99.7
+[ 93823] selftest results score=24200 combo=81 acc=99.7 quit_in=6s
+```
+
+Position past 45.3 s proves the loop, no `audio stalled` warning was logged, and
+the run reached the CLEARED screen at the same score as the silent build.
+
+Not verified: I cannot hear the output. The evidence is decoded length, a
+callback that advances in real time and a loop point crossed without a stall.
+Mix balance (music versus click loudness) needs a human ear.
+
+---
+
 ## 2026-12-07 — 0.1.5: boot reaches the menu, play loop verified end to end
 
 Every earlier build showed **STARTUP CHECK FAILED** with an empty message, even

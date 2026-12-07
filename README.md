@@ -12,8 +12,8 @@
   <a href="https://github.com/Bizzerowasnotavailable/beatbanger-nx/stargazers">
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
-  <img alt="port progress" src="https://img.shields.io/badge/port_progress-4_of_11_milestones-e0a020?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-0.1.5-2f81f7?style=for-the-badge">
+  <img alt="port progress" src="https://img.shields.io/badge/port_progress-5_of_11_milestones-e0a020?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-0.1.6-2f81f7?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="720p on stock clocks" src="https://img.shields.io/badge/720p-stock_clocks-3fb950?style=for-the-badge">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
@@ -37,17 +37,19 @@ Nintendo Switch application:
 * reads charts, level metadata and song references from **your** copy
 * optionally checks the data byte for byte (SHA-256 manifest) when you staged it
 * runs a native 4-lane rhythm loop with judgement, combo, score and health
+* plays the level's song from your copy, loops it when the chart outlasts the
+track, and mixes a hit click on every judged note
 * boots as a homebrew `.nro` from the SD card, at 720p, on stock clocks
 
-Status: pre-alpha. The engine, staging tooling and build path work; audio
-playback and the original sprite presentation are next. It is not a 1:1 clone
-of the original renderer. See [JOURNEY.md](JOURNEY.md) for what works, what is
-in progress, and what is explicitly out of scope.
+Status: pre-alpha. The engine, staging tooling, build path and song playback
+work; the original sprite presentation is next. It is not a 1:1 clone of the
+original renderer. See [JOURNEY.md](JOURNEY.md) for what works, what is in
+progress, and what is explicitly out of scope.
 
 ## Progression
 
 ```
-████████░░░░░░░░░░░░░░  36%   (4 of 11 milestones)
+██████████░░░░░░░░░░░░  45%   (5 of 11 milestones)
 ```
 
 | # | Milestone | State |
@@ -56,8 +58,8 @@ in progress, and what is explicitly out of scope.
 | 2 | Portable C99 engine core: config, charts, judgement, scoring | done |
 | 3 | Install discovery and integrity modes (drag and drop, SHA-256 manifest) | done |
 | 4 | Scoped discovery and first data boot with 12 levels | done |
-| 5 | OGG playback on the chart clock, hit SFX | next |
-| 6 | Sprite and background rendering from your data | not started |
+| 5 | OGG playback on the chart clock, hit SFX | done |
+| 6 | Sprite and background rendering from your data | next |
 | 7 | Grading screen parity, pause, difficulty handling | not started |
 | 8 | Real hardware boot test | not started |
 | 9 | 720p / 60 fps on stock clocks, measured | not started |

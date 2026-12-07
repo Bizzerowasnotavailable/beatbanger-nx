@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "bb.h"
+#include "audio.h"
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
@@ -55,6 +56,7 @@ typedef struct {
     int cursor;
     int last_judgement;
     double last_judgement_at;
+    int audio_loaded;
 
     pad_state pad_now;
     pad_state pad_prev;
@@ -112,7 +114,7 @@ static void log_open(void)
     }
     fclose(handle);
     g_log_ready = 1;
-    blog("beatbanger-nx 0.1.5");
+    blog("beatbanger-nx 0.1.6");
 }
 
 /* ------------------------------------------------------------------ util */
@@ -410,6 +412,20 @@ static void start_level(app *a)
         return;
     }
 
+    a->audio_loaded = 0;
+    if (level->song && level->song[0]) {
+        splash(a, "LOADING MUSIC", level->title);
+        double load_started = now_seconds();
+        if (audio_load(level->song) == 0) {
+            audio_play();
+            a->audio_loaded = 1;
+            blog("audio: %s len=%.1fs rate=%d ch=%d load=%.2fs", level->song, audio_length(), audio_rate(),
+                 audio_channels(), now_seconds() - load_started);
+        } else {
+            blog("audio failed: %s", audio_error());
+        }
+    }
+
     bb_state_init(&a->state, chart->note_count);
     a->cursor = 0;
     a->last_judgement = BB_JUDGE_COUNT;
@@ -451,12 +467,14 @@ static void try_hit(app *a, int lane)
     if (judgement >= 0) {
         a->last_judgement = judgement;
         a->last_judgement_at = now_seconds();
+        audio_hit();
     }
 }
 
 static void update_play(app *a)
 {
     if (a->song_time >= a->end_time || a->state.failed) {
+        audio_stop();
         a->view = VIEW_RESULTS;
         return;
     }
@@ -849,7 +867,14 @@ int main(int argc, char **argv)
 
         case VIEW_PLAY: {
             const bb_level *level = current_level(&a);
-            a.song_time = now_seconds() - a.song_started - (level ? level->song_offset : 0.0);
+            {
+                double elapsed = now_seconds() - a.song_started;
+                if (a.audio_loaded && elapsed > 1.5 && audio_position() <= 0.01) {
+                    a.audio_loaded = 0;
+                    blog("audio stalled, falling back to the clock");
+                }
+                a.song_time = (a.audio_loaded ? audio_position() : elapsed) - (level ? level->song_offset : 0.0);
+            }
             if (a.selftest && a.song_time >= 0.0) {
                 bb_chart *chart = &a.chartset.charts[a.chart_index];
                 while (a.cursor < chart->note_count && (double)chart->notes[a.cursor].t <= a.song_time) {
@@ -919,6 +944,7 @@ int main(int argc, char **argv)
     SDL_DestroyWindow(a.window);
     SDL_Quit();
     blog("exit");
+    audio_unload();
     bb_arena_destroy(&a.arena);
     bb_arena_destroy(&a.play_arena);
     return 0;
