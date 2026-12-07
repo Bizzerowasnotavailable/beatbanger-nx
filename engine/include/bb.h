@@ -223,6 +223,9 @@ typedef struct {
  * a bounded depth. Returns BB_SCAN_OK when at least one level was found. */
 int bb_scan_install(bb_arena *arena, bb_install *out, const char *const *search_roots, int search_root_count);
 
+/* Optional trace sink; the Switch front end points this at its boot log. */
+void bb_scan_trace(const char *message);
+
 /* -------------------------------------------------------------------------
  * 5x7 bitmap font (uppercase, digits, punctuation)
  * ---------------------------------------------------------------------- */

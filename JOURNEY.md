@@ -8,6 +8,74 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — 0.1.4: scoped discovery, and the four bugs that stopped the boot
+
+The NRO now reads **one folder only**, `sdmc:/switch/beatbanger/`. No walk of
+`sdmc:/switch` and no walk of `sdmc:/`, which is what the previous milestone
+did. On a card full of games that removes every directory read outside the
+install folder.
+
+### What changed
+
+* `engine/src/bb_scan.c`: discovery is four fixed probes inside
+  `sdmc:/switch/beatbanger` (`data/`, `Beat Banger/data/`, `game/data/`, bare
+  `<pack>/<level>/`), a single `opendir` ladder under each, closed as soon as a
+  match is found. Directory and file existence use `opendir`/`fopen`, never
+  `stat`.
+* The engine-version sniff of `beatbanger.exe` is gone. Godot embeds the
+  version string hundreds of megabytes into the executable; that read was pure
+  boot-time waste on a console SD card. The label now comes from an optional
+  `manifest.json` only.
+* Boot trace kept behind `bb_scan_trace`, written to
+  `sdmc:/switch/beatbanger-nx.log` by the front end.
+
+### Bugs found by running it (all fixed)
+
+1. `bb_parse` treated a leading `[` as a JSON array, so `[main]` swallowed the
+   whole config. Every `notes.cfg` parsed as a one-element array.
+2. `bb_read_text` read the file, then treated an exact-length read as a short
+   read, threw the buffer away and re-read from EOF. Every config arrived as
+   0 bytes.
+3. `parse_string_text` allocated `file_length` bytes per string. A 71 KB
+   `notes.cfg` exhausted the 16 MB scratch arena after ~200 keys; key parsing
+   then returned NULL and the parser derailed mid-chart.
+4. A 1 MB stack buffer in the engine sniff overflowed the homebrew thread
+   stack right after the last scan line.
+
+### Verified
+
+Eden (Switch emulator), SD root `AppData/Roaming/eden/sdmc`, whole game folder
+copied to `sdmc:/switch/beatbanger/`:
+
+```
+[     0] beatbanger-nx 0.1.4
+[   468] mount result=0x00000000
+[   648] scan: probe sdmc:/switch/beatbanger/data dir=1
+[   663] scan: chosen=sdmc:/switch/beatbanger/data
+[   681] scan: count_levels(sdmc:/switch/beatbanger/data)=12
+[   950] scan result=0
+[   967] root=sdmc:/switch/beatbanger/data engine= levels=12
+[   974]   [0] base_level | Base | charts=1 notes=81 song_ok=1
+[   980]   [1] makayla | After Class | charts=3 notes=996 song_ok=1
+[   987]   [2] cathy_e1 | Virgin Newbie | charts=3 notes=937 song_ok=1
+[  1020]   [7] cathy_e2 | In The Dorms | charts=3 notes=1046 song_ok=1
+[  1046]   [11] zoe_e2 | In The Closet | charts=3 notes=1048 song_ok=1
+```
+
+12 levels, every chart in the modern schema, note totals matching the desktop
+tool, no parse failures, and 0.65 s from scan entry to the picked root. The
+only probe listed is the one scoped path.
+
+`claire_e2`, `dawna_e2` and `gale_e2` ship the legacy `chart` schema and 1
+chart each; the first two have no `audio/` folder in the user's copy, so they
+report `song_ok=0`. That is the data, not the loader.
+
+Not verified: the rendered menu and play screen were not viewed (no screenshot
+path for the emulator window); the process stays alive after the scan and the
+log ends cleanly.
+
+---
+
 ## 2026-12-07 — 0.1.1: drag-and-drop install discovery
 
 Staging is no longer required. The NRO scans the SD card for a game data tree

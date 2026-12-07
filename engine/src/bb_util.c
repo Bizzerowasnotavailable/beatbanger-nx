@@ -83,26 +83,46 @@ char *bb_read_text(bb_arena *arena, const char *path, size_t *out_len)
     if (!handle) {
         return NULL;
     }
-    if (fseek(handle, 0, SEEK_END) != 0) {
-        fclose(handle);
-        return NULL;
-    }
-    long size = ftell(handle);
-    if (size < 0) {
-        fclose(handle);
-        return NULL;
-    }
-    rewind(handle);
-    char *buffer = (char *)bb_alloc(arena, (size_t)size + 1);
+
+    /* Always stream until EOF. fseek/ftell are unreliable on some homebrew
+     * filesystem backends, and an exact-length read is not a short read. */
+    size_t capacity = 64u << 10;
+    size_t used = 0;
+    char *buffer = (char *)malloc(capacity);
     if (!buffer) {
         fclose(handle);
         return NULL;
     }
-    size_t read = fread(buffer, 1, (size_t)size, handle);
-    fclose(handle);
-    buffer[read] = '\0';
-    if (out_len) {
-        *out_len = read;
+    for (;;) {
+        if (used + (8u << 10) > capacity) {
+            size_t grown = capacity * 2;
+            char *bigger = (char *)realloc(buffer, grown);
+            if (!bigger) {
+                free(buffer);
+                fclose(handle);
+                return NULL;
+            }
+            buffer = bigger;
+            capacity = grown;
+        }
+        size_t chunk = fread(buffer + used, 1, 8u << 10, handle);
+        used += chunk;
+        if (chunk == 0) {
+            break;
+        }
     }
-    return buffer;
+    fclose(handle);
+
+    char *copy = (char *)bb_alloc(arena, used + 1);
+    if (!copy) {
+        free(buffer);
+        return NULL;
+    }
+    memcpy(copy, buffer, used);
+    copy[used] = '\0';
+    free(buffer);
+    if (out_len) {
+        *out_len = used;
+    }
+    return copy;
 }

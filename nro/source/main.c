@@ -10,7 +10,9 @@
 #include <switch.h>
 #include <SDL2/SDL.h>
 
+#include <dirent.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -57,6 +59,55 @@ typedef struct {
     pad_state pad_now;
     pad_state pad_prev;
 } app;
+
+/* ------------------------------------------------------------------ log */
+
+/* Boot log on the SD card, so a failed scan can be diagnosed without a
+ * debugger: sdmc:/switch/beatbanger-nx.log */
+static const char *g_log_path = "sdmc:/switch/beatbanger-nx.log";
+static int g_log_ready = 0;
+
+void bb_scan_trace(const char *message);
+
+/* Opened and closed per line on purpose: if the guest dies mid-boot, the last
+ * line on the card is the last statement that ran. */
+static void blog(const char *fmt, ...)
+{
+    if (!g_log_ready) {
+        return;
+    }
+    FILE *handle = fopen(g_log_path, "a");
+    if (!handle) {
+        return;
+    }
+    fprintf(handle, "[%6u] ", (unsigned)SDL_GetTicks());
+    va_list args;
+    va_start(args, fmt);
+    vfprintf(handle, fmt, args);
+    va_end(args);
+    fputc('\n', handle);
+    fclose(handle);
+}
+
+void bb_scan_trace(const char *message)
+{
+    blog("scan: %s", message);
+}
+
+static void log_open(void)
+{
+    FILE *handle = fopen(g_log_path, "w");
+    if (!handle) {
+        g_log_path = "sdmc:/beatbanger-nx.log";
+        handle = fopen(g_log_path, "w");
+    }
+    if (!handle) {
+        return;
+    }
+    fclose(handle);
+    g_log_ready = 1;
+    blog("beatbanger-nx 0.1.4");
+}
 
 /* ------------------------------------------------------------------ util */
 
@@ -134,6 +185,7 @@ static void splash(app *a, const char *title, const char *subtitle)
 
 static void set_error(app *a, const char *message)
 {
+    blog("error: %s", message);
     snprintf(a->error, sizeof(a->error), "%s", message);
     a->view = VIEW_ERROR;
 }
@@ -178,6 +230,41 @@ static SDL_Color lane_color(const bb_chartset *set, int lane)
 
 /* ------------------------------------------------------------------- boot */
 
+
+/* Mount the SD card, then prove it with a real directory read. Some
+ * environments (emulators, loaders) refuse the usual mount call or already
+ * have the device bound, so the manual path is tried as a fallback. */
+static Result mount_sd(void)
+{
+    Result rc = fsdevMountSdmc();
+    blog("fsdevMountSdmc rc=0x%08x", rc);
+
+    DIR *probe = opendir("sdmc:/");
+    blog("opendir(sdmc:/) -> %s", probe ? "ok" : "fail");
+    if (probe) {
+        closedir(probe);
+        return 0;
+    }
+
+    Result init = fsInitialize();
+    blog("fsInitialize rc=0x%08x", init);
+
+    FsFileSystem fs;
+    rc = fsOpenSdCardFileSystem(&fs);
+    blog("fsOpenSdCardFileSystem rc=0x%08x", rc);
+    if (R_SUCCEEDED(rc)) {
+        int index = fsdevMountDevice("sdmc", fs);
+        blog("fsdevMountDevice -> %d", index);
+        probe = opendir("sdmc:/");
+        blog("opendir after manual mount -> %s", probe ? "ok" : "fail");
+        if (probe) {
+            closedir(probe);
+            return 0;
+        }
+    }
+    return rc;
+}
+
 static void try_manifest(app *a)
 {
     char candidates[3][PATH_MAX_LEN];
@@ -187,7 +274,9 @@ static void try_manifest(app *a)
 
     for (int i = 0; i < 3; i++) {
         bb_manifest manifest;
-        if (bb_manifest_load(&a->arena, candidates[i], &manifest) != 0) {
+        int loaded = bb_manifest_load(&a->arena, candidates[i], &manifest);
+        blog("manifest %s -> %d", candidates[i], loaded);
+        if (loaded != 0) {
             continue;
         }
         char prefix[PATH_MAX_LEN];
@@ -215,6 +304,7 @@ static void try_manifest(app *a)
         if (manifest.engine && manifest.engine[0]) {
             a->install.engine = manifest.engine;
         }
+        blog("manifest ok: %s (%d files)", candidates[i], checked);
         return;
     }
 }
@@ -223,16 +313,29 @@ static int scan_install(app *a, int allow_manifest)
 {
     bb_arena_reset(&a->arena);
 
-    splash(a, "SCANNING GAME FILES", "sdmc:/switch");
+    splash(a, "SCANNING GAME FILES", "sdmc:/switch/beatbanger");
 
-    static const char *roots[] = { "sdmc:/switch", "sdmc:/" };
-    if (bb_scan_install(&a->arena, &a->install, roots, 2) != BB_SCAN_OK) {
+    /* One folder only: no walking a full SD card. */
+    static const char *roots[] = { "sdmc:/switch/beatbanger" };
+    int scan = bb_scan_install(&a->arena, &a->install, roots, 1);
+    blog("scan result=%d", scan);
+    blog("probes:\n%s", a->install.tried);
+    blog("root=%s engine=%s levels=%d", a->install.root ? a->install.root : "(none)",
+         a->install.engine ? a->install.engine : "", a->install.level_count);
+    for (int i = 0; i < a->install.level_count; i++) {
+        const bb_level *lv = &a->install.levels[i];
+        blog("  [%d] %s | %s | charts=%d notes=%d song_ok=%d dir=%s", i, lv->id, lv->title, lv->chart_count,
+             lv->note_count, lv->song_ok, lv->dir);
+    }
+    if (scan != BB_SCAN_OK) {
         snprintf(a->error, sizeof(a->error),
                  "NO BEAT BANGER DATA FOUND\n\n"
-                 "COPY YOUR OWN 'Beat Banger' FOLDER\nOR JUST ITS data FOLDER TO sdmc:/switch/\n\n"
-                 "A FOLDER WITH THIS SHAPE IS ACCEPTED:\n"
-                 "  data/<pack>/<level>/config/notes.cfg\n\n"
-                 "LOOKED IN:\n%s",
+                 "PUT YOUR OWN 'Beat Banger' FOLDER\nOR JUST ITS data FOLDER IN:\n"
+                 "  sdmc:/switch/beatbanger/\n\n"
+                 "ACCEPTED SHAPES:\n"
+                 "  beatbanger/data/<pack>/<level>/config/notes.cfg\n"
+                 "  beatbanger/Beat Banger/data/...\n\n"
+                 "CHECKED:\n%s",
                  a->install.tried);
         a->view = VIEW_ERROR;
         return -1;
@@ -308,6 +411,7 @@ static void start_level(app *a)
     a->song_started = now_seconds();
     a->song_time = -level->song_offset;
     a->end_time = bb_chart_duration(chart) + 2.0;
+    blog("start level=%s chart=%s notes=%d dur=%.1f", level->id, chart->name, chart->note_count, a->end_time);
     a->view = VIEW_PLAY;
 }
 
@@ -611,24 +715,30 @@ int main(int argc, char **argv)
     app a;
     memset(&a, 0, sizeof(a));
 
+    log_open();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
+        blog("SDL_Init failed: %s", SDL_GetError());
         return 1;
     }
     a.window = SDL_CreateWindow("Beat Banger NX", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, SCREEN_W,
                                 SCREEN_H, SDL_WINDOW_SHOWN);
     if (!a.window) {
+        blog("SDL_CreateWindow failed: %s", SDL_GetError());
         SDL_Quit();
         return 1;
     }
     a.renderer = SDL_CreateRenderer(a.window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     if (!a.renderer) {
+        blog("accelerated renderer failed: %s", SDL_GetError());
         a.renderer = SDL_CreateRenderer(a.window, -1, SDL_RENDERER_SOFTWARE);
     }
     if (!a.renderer) {
+        blog("SDL_CreateRenderer failed: %s", SDL_GetError());
         SDL_DestroyWindow(a.window);
         SDL_Quit();
         return 1;
     }
+    blog("video ok: %s", SDL_GetCurrentVideoDriver());
     SDL_RenderSetLogicalSize(a.renderer, SCREEN_W, SCREEN_H);
 
     bb_arena_init(&a.arena, 16u << 20);
@@ -636,11 +746,17 @@ int main(int argc, char **argv)
     if (!a.arena.base || !a.play_arena.base) {
         set_error(&a, "OUT OF MEMORY");
     } else {
-        Result rc = fsdevMountSdmc();
-        if (R_FAILED(rc)) {
-            set_error(&a, "CANNOT MOUNT THE SD CARD\nINSERT THE CARD AND REBOOT");
-        } else {
-            scan_install(&a, 1);
+        Result rc = mount_sd();
+        blog("mount result=0x%08x", rc);
+        scan_install(&a, 1);
+        if (a.view == VIEW_ERROR && R_FAILED(rc)) {
+            snprintf(a.error, sizeof(a.error),
+                     "SD CARD NOT READABLE\n"
+                     "sdmc:/ COULD NOT BE MOUNTED (0x%08X)\n\n"
+                     "THIS BUILD NEEDS A REAL SD CARD MOUNT.\n"
+                     "SEE sdmc:/switch/beatbanger-nx.log",
+                     rc);
+            a.view = VIEW_ERROR;
         }
     }
 
@@ -735,6 +851,7 @@ int main(int argc, char **argv)
     SDL_DestroyRenderer(a.renderer);
     SDL_DestroyWindow(a.window);
     SDL_Quit();
+    blog("exit");
     bb_arena_destroy(&a.arena);
     bb_arena_destroy(&a.play_arena);
     return 0;

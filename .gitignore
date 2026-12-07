@@ -1,6 +1,7 @@
 # --- Game data: never commit. You must own your own copy. -------------------
 /Beat Banger*/
 /Beat Banger [Build 26528234]/
+/Eden-*/
 *.pck
 *.pck.bak
 *.gdc

@@ -8,6 +8,7 @@
 #include "bb.h"
 
 #include <ctype.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -65,17 +66,32 @@ static void append_child(bb_value *parent, bb_value *child)
 static char *parse_string_text(bb_parser *p)
 {
     char quote = p->src[p->pos++];
-    char *buffer = (char *)bb_alloc(p->arena, p->len - p->pos + 1);
-    if (!buffer) {
-        return NULL;
-    }
-    size_t out = 0;
-    while (p->pos < p->len) {
-        char c = p->src[p->pos++];
+
+    /* Size the buffer per string. Allocating the whole file length here made
+     * every key in a large notes.cfg eat the scratch arena. */
+    size_t cursor = p->pos;
+    while (cursor < p->len) {
+        char c = p->src[cursor];
+        if (c == '\\' && cursor + 1 < p->len) {
+            cursor += 2;
+            continue;
+        }
         if (c == quote) {
             break;
         }
-        if (c == '\\' && p->pos < p->len) {
+        cursor++;
+    }
+
+    char *buffer = (char *)bb_alloc(p->arena, (cursor - p->pos) + 1);
+    if (!buffer) {
+        p->pos = (cursor < p->len) ? cursor + 1 : p->len;
+        return NULL;
+    }
+
+    size_t out = 0;
+    while (p->pos < cursor) {
+        char c = p->src[p->pos++];
+        if (c == '\\' && p->pos < cursor) {
             char esc = p->src[p->pos++];
             switch (esc) {
             case 'n': c = '\n'; break;
@@ -86,6 +102,7 @@ static char *parse_string_text(bb_parser *p)
         }
         buffer[out++] = c;
     }
+    p->pos = (cursor < p->len) ? cursor + 1 : p->len;
     buffer[out] = '\0';
     return buffer;
 }
@@ -146,6 +163,11 @@ static bb_value *parse_array(bb_parser *p)
         }
         bb_value *item = parse_value(p);
         if (!item) {
+            char msg[160];
+            int snippet = (int)((p->pos + 24 < p->len) ? p->pos : (p->len > 24 ? p->len - 24 : 0));
+            snprintf(msg, sizeof(msg), "parse fail: array item at %u near '%.32s'", (unsigned)p->pos,
+                     p->src + snippet);
+            bb_scan_trace(msg);
             p->pos++;
             continue;
         }
@@ -195,6 +217,11 @@ static bb_value *parse_object(bb_parser *p)
         }
         bb_value *value = parse_value(p);
         if (!value) {
+            char msg[160];
+            int snippet = (int)((p->pos + 24 < p->len) ? p->pos : (p->len > 24 ? p->len - 24 : 0));
+            snprintf(msg, sizeof(msg), "parse fail: value at %u key=%s near '%.32s'", (unsigned)p->pos, key,
+                     p->src + snippet);
+            bb_scan_trace(msg);
             continue;
         }
         value->key = key;
@@ -309,7 +336,10 @@ bb_value *bb_parse(bb_arena *arena, const char *text, size_t length)
     if (p.pos >= p.len) {
         return NULL;
     }
-    if (p.src[p.pos] == '{' || p.src[p.pos] == '[') {
+    /* A leading '{' is a JSON document (the staged manifest). A leading '[' is
+     * a cfg section header such as [main], never a JSON array: treating it as
+     * one swallowed the whole file. */
+    if (p.src[p.pos] == '{') {
         return parse_value(&p);
     }
 

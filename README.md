@@ -50,18 +50,25 @@ in progress, and what is explicitly out of scope.
 
 ## Game files on the SD card
 
-Drag and drop. Any of these are found automatically:
+Drag and drop into **one folder**:
 
 ```
-sdmc:/switch/beatbanger/data/                            <- data folder directly
-sdmc:/switch/beatbanger/Beat Banger/data/
-sdmc:/switch/Beat Banger/data/
-sdmc:/switch/Beat Banger/                                <- whole folder, data inside
+sdmc:/switch/beatbanger/
 ```
 
-Anything else under `sdmc:/switch/` (up to three folders deep) that ends in
-`data/<pack>/<level>/config/notes.cfg` is found too. Put `beatbanger-nx.nro`
-next to it and launch.
+That is the only place the NRO looks. It never walks the rest of the card, so a
+large SD card costs nothing at boot. Accepted shapes inside it, no deeper
+search than this:
+
+```
+switch/beatbanger/data/                              <- data folder directly
+switch/beatbanger/Beat Banger/data/                  <- whole game folder
+switch/beatbanger/game/data/                         <- renamed folder
+switch/beatbanger/<pack>/<level>/config/notes.cfg    <- bare data copy
+```
+
+The boot log is written next to the NRO folder at
+`sdmc:/switch/beatbanger-nx.log` and lists every path that was probed.
 
 Three integrity modes at boot:
 
@@ -89,8 +96,9 @@ python tools/bbforge.py stage  --game "path/to/Beat Banger" --out sd
 python tools/bbforge.py verify --root sd
 ```
 
-Copy `beatbanger-nx.nro` to `sdmc:/switch/`, put your game data where the
-section above says, then launch it from the homebrew menu.
+Copy `beatbanger-nx.nro` to `sdmc:/switch/`, put your game data in
+`sdmc:/switch/beatbanger/` as the section above says, then launch it from the
+homebrew menu.
 
 ## Layout
 
