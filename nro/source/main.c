@@ -27,7 +27,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "4.1"
+#define BB_VERSION   "4.2"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -91,6 +91,8 @@ typedef struct {
     int audio_loaded;
     int paused;
     double pause_started;
+    int unpausing;       /* 3-2-1 resume countdown in progress */
+    double unpause_started; /* wall clock when countdown started */
 
     /* Menu loop kept decoded next to the level song, so returning from a run
      * does not pay for the decode again. */
@@ -819,7 +821,17 @@ static void draw_pause(app *a)
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
     fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 5, 5, 9, 195 });
     draw_text_centered(r, SCREEN_W / 2, 268, 6, "PAUSED", COL_TEXT);
-    draw_text_centered(r, SCREEN_W / 2, 356, 2, "+ RESUME    B LEVEL LIST", COL_TEXT);
+    if (a->unpausing) {
+        double elapsed = now_seconds() - a->unpause_started;
+        int number = 3 - (int)elapsed;
+        if (number > 0) {
+            char buf[16];
+            snprintf(buf, sizeof(buf), "%d", number);
+            draw_text_centered(r, SCREEN_W / 2, 420, 8, buf, COL_TEXT);
+        }
+    } else {
+        draw_text_centered(r, SCREEN_W / 2, 356, 2, "+ RESUME    B LEVEL LIST", COL_TEXT);
+    }
     SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
 }
 
@@ -1488,25 +1500,40 @@ int main(int argc, char **argv)
         case VIEW_PLAY: {
             const bb_level *level = current_level(&a);
             if (pressed(a.pad_now.plus, a.pad_prev.plus)) {
-                a.paused = !a.paused;
-                if (a.paused) {
+                if (!a.paused) {
+                    a.paused = 1;
+                    a.unpausing = 0;
                     a.pause_started = now_seconds();
                     audio_pause();
                     blog("paused at %.2f", a.song_time);
-                } else {
-                    /* Wall-clock fallback only: the song clock freezes itself
-                     * while the device is paused. */
-                    double paused_for = now_seconds() - a.pause_started;
-                    a.song_started += paused_for;
-                    if (a.ending) {
-                        a.ending_at += paused_for;
-                    }
-                    audio_resume();
-                    blog("resumed at %.2f", a.song_time);
+                } else if (!a.unpausing) {
+                    /* Start the 3-2-1 resume countdown. */
+                    a.unpausing = 1;
+                    a.unpause_started = now_seconds();
+                    blog("resume countdown started at t=%.2f", a.song_time);
                 }
             }
             if (a.paused) {
-                if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                if (a.unpausing) {
+                    double elapsed = now_seconds() - a.unpause_started;
+                    int number = 3 - (int)elapsed;
+                    if (number <= 0) {
+                        /* Countdown done: actually resume. */
+                        a.paused = 0;
+                        a.unpausing = 0;
+                        double paused_for = now_seconds() - a.pause_started;
+                        a.song_started += paused_for;
+                        if (a.ending) {
+                            a.ending_at += paused_for;
+                        }
+                        audio_resume();
+                        blog("resumed at %.2f", a.song_time);
+                    } else if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                        /* Cancel the countdown, back to normal paused state. */
+                        a.unpausing = 0;
+                        blog("resume countdown cancelled");
+                    }
+                } else if (pressed(a.pad_now.b, a.pad_prev.b)) {
                     a.paused = 0;
                     a.frozen = 0;
                     a.sprites.frozen = 0;

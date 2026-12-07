@@ -3,6 +3,16 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 4.2: pause menu with 3-2-1 resume countdown
+
+* **Pause menu**: recreated with a semi-transparent dark overlay, "PAUSED" title,
+  and RESUME / LEVEL LIST options. Pressing `+` while paused starts a 3-2-1
+  countdown before the song resumes; press `B` to cancel the countdown and stay
+  paused, or `B` at the normal pause screen to return to the level list.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `4.2`.
+
+---
+
 ## 2026-12-07 — 4.1: audio hold-frame fix (audio not lost when video reads ahead)
 
 * **Audio**: `video_audio_decode_to()` now holds decoded frames whose PTS exceeds
