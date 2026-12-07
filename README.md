@@ -13,7 +13,7 @@
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
   <img alt="remake progress" src="https://img.shields.io/badge/remake_progress-7_of_13_milestones-e0a020?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-4.5-cat?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-4.6-cat?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="720p on stock clocks" src="https://img.shields.io/badge/720p-stock_clocks-3fb950?style=for-the-badge">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
@@ -83,7 +83,7 @@ for what works, what is in progress, and what is explicitly out of scope.
 Progress across 13 milestones:
 
 ```
-██████████████████████░░░░░░  54%   (7 of 13 milestones)
+██████████████████████████░░░░  62%   (8 of 13 milestones)
 ```
 
 | # | Milestone | State |
@@ -96,7 +96,7 @@ Progress across 13 milestones:
 | 6 | Sprite and background rendering from your data | ✅ done |
 | 7 | Grading screen, difficulty handling | ✅ done |
 | 8 | Pause menu with 3-2-1 resume countdown | ✅ done |
-| 9 | Menu parity: settings, level select, pause (complete) | 🔲 in progress |
+| 9 | Menu parity: settings, level select, pause, volume tabs, coming-soon | ✅ done |
 | 10 | Cutscene implementation (`_common/cutscene` menu loop) | 🔲 not started |
 | 11 | Fix climax audio (Vorbis sync with `.ogv` video) | 🔲 not started |
 | 12 | Correct main menu music | 🔲 not started |

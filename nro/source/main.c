@@ -27,7 +27,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "4.5"
+#define BB_VERSION   "4.6"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -37,7 +37,7 @@
 typedef enum { VIEW_ERROR = 0, VIEW_MENU, VIEW_PLAY, VIEW_RESULTS, VIEW_TITLE, VIEW_DIFFICULTY, VIEW_OPTIONS } view_t;
 
 typedef struct {
-    int up, down, left, right, a, b, plus, x, y;
+    int up, down, left, right, a, b, plus, x, y, l, r;
     int lane[4]; /* play lanes: B, A, Y, X (the glyphs on the receptors) */
 } pad_state;
 
@@ -61,6 +61,11 @@ typedef struct {
     int level_index;
     int chart_index;
     int menu_offset;
+    int volume_index;         /* current volume tab */
+    int volume_count;         /* number of volume tabs */
+    char volume_names[8][48]; /* volume display names */
+    int volume_start[8];      /* starting level index per volume */
+    int volume_levels[8];     /* level count per volume */
     SDL_Texture *thumb; /* thumb.png of the highlighted level, menu only */
     int thumb_level;
     int miss_lane;
@@ -165,6 +170,9 @@ static const SDL_Color COL_TEXT = { 245, 245, 250, 255 };
 static const SDL_Color COL_DIM = { 150, 150, 170, 255 };
 static const SDL_Color COL_GOOD = { 90, 220, 140, 255 };
 static const SDL_Color COL_BAD = { 230, 90, 90, 255 };
+static const SDL_Color COL_ORANGE = { 255, 165, 60, 255 };
+
+static void compute_volumes(app *a);
 
 static double now_seconds(void)
 {
@@ -408,8 +416,81 @@ static int scan_install(app *a, int allow_manifest)
         a->level_index = 0;
         a->menu_offset = 0;
     }
+    compute_volumes(a);
     a->view = VIEW_MENU;
     return 0;
+}
+
+/* Group levels into volume tabs by their pack directory (bb_vol_1, bb_vol_2,
+ * bb_extras, ...). Levels are already sorted pack-by-pack from the scan, so a
+ * single pass finds each contiguous run. */
+static void compute_volumes(app *a)
+{
+    a->volume_count = 0;
+    a->volume_index = 0;
+    if (a->install.level_count <= 0) {
+        return;
+    }
+
+    int start = 0;
+    char current_pack[48] = "";
+    int have_pack = 0;
+    for (int i = 0; i <= a->install.level_count; i++) {
+        const char *pack = NULL;
+        if (i < a->install.level_count) {
+            /* Extract pack name from "pack/level" in dir. */
+            const char *slash = strchr(a->install.levels[i].dir, '/');
+            if (slash) {
+                size_t len = (size_t)(slash - a->install.levels[i].dir);
+                if (len < 47) {
+                    char tmp[48];
+                    memcpy(tmp, a->install.levels[i].dir, len);
+                    tmp[len] = '\0';
+                    pack = tmp;
+                }
+            }
+        }
+
+        int changed = 0;
+        if (i == a->install.level_count) {
+            changed = 1; /* end of list: close last volume */
+        } else if (!pack) {
+            changed = 1; /* invalid pack: close current volume */
+        } else if (!have_pack || strcmp(pack, current_pack) != 0) {
+            changed = 1; /* new pack encountered */
+        }
+
+        if (changed) {
+            if (have_pack && a->volume_count < 8) {
+                snprintf(a->volume_names[a->volume_count], sizeof(a->volume_names[0]), "%s", current_pack);
+                a->volume_start[a->volume_count] = start;
+                a->volume_levels[a->volume_count] = i - start;
+                a->volume_count++;
+            }
+            start = i;
+            if (pack) {
+                snprintf(current_pack, sizeof(current_pack), "%s", pack);
+                have_pack = 1;
+            } else {
+                have_pack = 0;
+            }
+        }
+    }
+}
+
+/* Return a pretty name for a volume pack directory. */
+static const char *volume_pretty_name(const char *pack)
+{
+    if (strcmp(pack, "bb_vol_1") == 0) {
+        return "Vol. 1";
+    }
+    if (strcmp(pack, "bb_vol_2") == 0) {
+        return "Vol. 2";
+    }
+    if (strcmp(pack, "bb_extras") == 0) {
+        return "Extras";
+    }
+    return pack;
 }
 
 /* -------------------------------------------------------------- menu music */
@@ -947,26 +1028,57 @@ static void draw_menu(app *a)
         draw_text(r, 60, 148, 1, a->install.engine, COL_DIM);
     }
 
+    /* Volume tabs: L/R switch between them. */
+    int tab_x = 60;
+    int tab_y = 174;
+    for (int v = 0; v < a->volume_count; v++) {
+        int tab_w = (int)text_width(volume_pretty_name(a->volume_names[v]), 2) + 24;
+        if (v == a->volume_index) {
+            fill(r, tab_x - 8, tab_y - 6, tab_w + 16, 28, (SDL_Color){ 22, 46, 34, 255 });
+            draw_text(r, tab_x, tab_y, 2, volume_pretty_name(a->volume_names[v]), COL_GOOD);
+        } else {
+            draw_text(r, tab_x, tab_y, 2, volume_pretty_name(a->volume_names[v]), COL_DIM);
+        }
+        tab_x += tab_w + 16;
+    }
+
     const int rows = 7;
+    int vol_start = a->volume_start[a->volume_index];
+    int vol_end = vol_start + a->volume_levels[a->volume_index];
+
+    /* Clamp level_index into the current volume. */
+    if (a->level_index < vol_start) {
+        a->level_index = vol_start;
+    }
+    if (a->level_index >= vol_end) {
+        a->level_index = vol_end - 1;
+    }
     if (a->level_index < a->menu_offset) {
         a->menu_offset = a->level_index;
     }
     if (a->level_index >= a->menu_offset + rows) {
         a->menu_offset = a->level_index - rows + 1;
     }
+    if (a->menu_offset < vol_start) {
+        a->menu_offset = vol_start;
+    }
 
     for (int row = 0; row < rows; row++) {
         int index = a->menu_offset + row;
-        if (index >= a->install.level_count) {
+        if (index >= vol_end) {
             break;
         }
         const bb_level *level = &a->install.levels[index];
-        int y = 186 + row * 62;
+        int y = 194 + row * 62;
         if (index == a->level_index) {
             fill(r, 40, y - 10, SCREEN_W - 80, 54, (SDL_Color){ 22, 46, 34, 255 });
             draw_text(r, 56, y, 2, ">", COL_GOOD);
         }
-        draw_text(r, 92, y, 2, level->title, index == a->level_index ? COL_TEXT : COL_DIM);
+        if (level->coming_soon) {
+            draw_text(r, 92, y, 2, "COMING SOON", COL_ORANGE);
+        } else {
+            draw_text(r, 92, y, 2, level->title, index == a->level_index ? COL_TEXT : COL_DIM);
+        }
 
         char buffer[160];
         snprintf(buffer, sizeof(buffer), "%s  %d CHARTS  %d NOTES%s", level->character, level->chart_count,
@@ -981,9 +1093,10 @@ static void draw_menu(app *a)
     }
 
     char footer[160];
-    snprintf(footer, sizeof(footer), "%d LEVELS", a->install.level_count);
+    snprintf(footer, sizeof(footer), "%d / %d LEVELS", a->volume_levels[a->volume_index],
+             a->install.level_count);
     draw_text(r, 60, SCREEN_H - 70, 2, footer, COL_DIM);
-    draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT  A DIFFICULTY  B BACK  X RESCAN  + QUIT", COL_TEXT);
+    draw_text(r, 60, SCREEN_H - 40, 2, "L/R VOLUME   A DIFFICULTY  B BACK  X RESCAN  + QUIT", COL_TEXT);
 }
 
 static void draw_difficulty(app *a)
@@ -1230,6 +1343,8 @@ static void poll_pad(app *a)
         a->pad_now.x |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_X);
         a->pad_now.y |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_Y);
         a->pad_now.plus |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_START);
+        a->pad_now.l |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_LEFTSHOULDER);
+        a->pad_now.r |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER);
 
         /* Play lanes: B, A, Y, X left to right, matching the receptor glyphs.
          * The D-pad mirrors the physical face-button positions: B down,
@@ -1245,11 +1360,11 @@ static void poll_pad(app *a)
     }
 
     if ((a->pad_now.up | a->pad_now.down | a->pad_now.left | a->pad_now.right | a->pad_now.a | a->pad_now.b |
-         a->pad_now.x | a->pad_now.y | a->pad_now.plus) &&
+         a->pad_now.x | a->pad_now.y | a->pad_now.plus | a->pad_now.l | a->pad_now.r) &&
         memcmp(&a->pad_now, &a->pad_prev, sizeof(a->pad_now)) != 0) {
-        blog("pad: up=%d down=%d left=%d right=%d a=%d b=%d x=%d y=%d plus=%d", a->pad_now.up, a->pad_now.down,
-             a->pad_now.left, a->pad_now.right, a->pad_now.a, a->pad_now.b, a->pad_now.x, a->pad_now.y,
-             a->pad_now.plus);
+        blog("pad: up=%d down=%d left=%d right=%d a=%d b=%d x=%d y=%d plus=%d l=%d r=%d", a->pad_now.up,
+             a->pad_now.down, a->pad_now.left, a->pad_now.right, a->pad_now.a, a->pad_now.b, a->pad_now.x,
+             a->pad_now.y, a->pad_now.plus, a->pad_now.l, a->pad_now.r);
     }
 
     const Uint8 *keys = SDL_GetKeyboardState(NULL);
@@ -1453,12 +1568,24 @@ int main(int argc, char **argv)
             }
             break;
 
-        case VIEW_MENU:
-            if (pressed(a.pad_now.up, a.pad_prev.up) && a.level_index > 0) {
+        case VIEW_MENU: {
+            int vol_start = a.volume_start[a.volume_index];
+            int vol_end = vol_start + a.volume_levels[a.volume_index];
+            if (pressed(a.pad_now.up, a.pad_prev.up) && a.level_index > vol_start) {
                 a.level_index--;
             }
-            if (pressed(a.pad_now.down, a.pad_prev.down) && a.level_index + 1 < a.install.level_count) {
+            if (pressed(a.pad_now.down, a.pad_prev.down) && a.level_index + 1 < vol_end) {
                 a.level_index++;
+            }
+            if (pressed(a.pad_now.l, a.pad_prev.l) && a.volume_index > 0) {
+                a.volume_index--;
+                a.level_index = vol_start;
+                a.menu_offset = vol_start;
+            }
+            if (pressed(a.pad_now.r, a.pad_prev.r) && a.volume_index + 1 < a.volume_count) {
+                a.volume_index++;
+                a.level_index = vol_start;
+                a.menu_offset = vol_start;
             }
             if (pressed(a.pad_now.x, a.pad_prev.x)) {
                 scan_install(&a, 1);
@@ -1466,14 +1593,18 @@ int main(int argc, char **argv)
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 a.view = VIEW_TITLE;
             }
-            if (pressed(a.pad_now.a, a.pad_prev.a) && a.install.level_count > 0) {
-                a.chart_index = 0;
-                a.view = VIEW_DIFFICULTY;
+            if (pressed(a.pad_now.a, a.pad_prev.a) && a.volume_levels[a.volume_index] > 0) {
+                const bb_level *level = &a.install.levels[a.level_index];
+                if (!level->coming_soon) {
+                    a.chart_index = 0;
+                    a.view = VIEW_DIFFICULTY;
+                }
             }
             if (a.view == VIEW_MENU) {
                 draw_menu(&a);
             }
             break;
+        }
 
         case VIEW_DIFFICULTY: {
             const bb_level *level = current_level(&a);

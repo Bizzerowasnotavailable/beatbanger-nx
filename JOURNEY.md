@@ -3,7 +3,22 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
-## 2026-12-07 — 4.5: skip levels without audio during scan
+## 2026-12-07 — 4.6: volume tabs, coming-soon marking, L/R navigation
+
+* **Volume tabs**: levels are grouped by pack directory (bb_vol_1, bb_vol_2,
+  bb_extras) into switchable tabs. Press L/R on the level list to move between
+  volumes; each volume remembers its own scroll position.
+* **Coming soon**: levels whose `meta.cfg` sets `coming_soon: true` (vol_2
+  claire/dawna/gale: "lets bang", "breaking and entering", "a night to
+  remember") now show "COMING SOON" in orange instead of the character
+  portrait. They cannot be entered until a song is provided.
+* **L/R input**: left and right shoulder buttons switch volume tabs on the
+  level list.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `4.6`.
+
+---
+
+## 2026-12-07 — 4.4: level folder always shown on difficulty screen
 
 * **Scan filter**: `bb_scan_install()` now skips levels whose song file is
   missing or not an Ogg stream (`song_ok == 0`). "Coming soon" placeholder

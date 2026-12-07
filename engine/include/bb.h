@@ -277,6 +277,7 @@ typedef struct {
     int chart_count;
     int note_count;
     int song_ok;             /* song exists and starts with an OggS header */
+    int coming_soon;         /* meta.cfg marks this level as unreleased */
 } bb_level;
 
 typedef struct {
