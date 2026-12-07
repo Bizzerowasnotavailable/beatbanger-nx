@@ -1,7 +1,23 @@
-![brother.jpg](brother.jpg)
-![banner.jpg](banner.jpg)
+<p align="center">
+  <img src="brother.jpg" width="200" alt="brother.jpg">
+</p>
 
-# Beat Banger NX
+<p align="center">
+  <img src="banner.jpg" width="100%" alt="Beat Banger NX">
+</p>
+
+<h1 align="center">Beat Banger NX</h1>
+
+<p align="center">
+  <a href="https://github.com/Bizzerowasnotavailable/beatbanger-nx/stargazers">
+    <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
+  </a>
+  <img alt="port progress" src="https://img.shields.io/badge/port_progress-4_of_11_milestones-e0a020?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-0.1.4-2f81f7?style=for-the-badge">
+  <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
+  <img alt="720p on stock clocks" src="https://img.shields.io/badge/720p-stock_clocks-3fb950?style=for-the-badge">
+  <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
+</p>
 
 A native, static recompilation-style port of *Beat Banger* for the Nintendo Switch.
 The game logic is reimplemented from scratch in portable C99 (with a Rust tooling
@@ -27,6 +43,28 @@ Status: pre-alpha. The engine, staging tooling and build path work; audio
 playback and the original sprite presentation are next. It is not a 1:1 clone
 of the original renderer. See [JOURNEY.md](JOURNEY.md) for what works, what is
 in progress, and what is explicitly out of scope.
+
+## Progression
+
+```
+████████░░░░░░░░░░░░░░  36%   (4 of 11 milestones)
+```
+
+| # | Milestone | State |
+| --- | --- | --- |
+| 1 | Repository, staging tool, first `.nro` | done |
+| 2 | Portable C99 engine core: config, charts, judgement, scoring | done |
+| 3 | Install discovery and integrity modes (drag and drop, SHA-256 manifest) | done |
+| 4 | Scoped discovery and first data boot with 12 levels | done |
+| 5 | OGG playback on the chart clock, hit SFX | next |
+| 6 | Sprite and background rendering from your data | not started |
+| 7 | Grading screen parity, pause, difficulty handling | not started |
+| 8 | Real hardware boot test | not started |
+| 9 | 720p / 60 fps on stock clocks, measured | not started |
+| 10 | Release build: icon, metadata, zip | not started |
+| 11 | 0.2 release | not started |
+
+Detailed notes, bug lists and boot logs live in [JOURNEY.md](JOURNEY.md).
 
 ## Legal
 
