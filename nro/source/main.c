@@ -28,7 +28,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "5.1"
+#define BB_VERSION   "5.2"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -67,8 +67,9 @@ typedef struct {
     char volume_names[8][48]; /* volume display names */
     int volume_start[8];      /* starting level index per volume */
     int volume_levels[8];     /* level count per volume */
-    SDL_Texture *thumb; /* thumb.png of the highlighted level, menu only */
-    int thumb_level;
+    /* Circular level portraits for the select carousel, cached by level. */
+    SDL_Texture *portraits[3];
+    int portrait_index[3];
     int miss_lane;
     double miss_at;
     int hit_lane;
@@ -203,6 +204,28 @@ static int text_width(const char *text, int scale)
 static void draw_text_centered(SDL_Renderer *renderer, int center_x, int y, int scale, const char *text, SDL_Color color)
 {
     draw_text(renderer, center_x - text_width(text, scale) / 2, y, scale, text, color);
+}
+
+/* The level's own art while its chart, sheets and song are decoding. */
+static void splash(app *a, const char *title, const char *subtitle);
+
+static void splash_song(app *a, const bb_level *level)
+{
+    char path[PATH_MAX_LEN];
+    snprintf(path, sizeof(path), "%s/%s/splash.png", level->root, level->dir);
+    SDL_Texture *art = IMG_LoadTexture(a->renderer, path);
+    if (!art) {
+        splash(a, "LOADING MUSIC", level->title);
+        return;
+    }
+    SDL_RenderCopy(a->renderer, art, NULL, NULL);
+    SDL_SetRenderDrawBlendMode(a->renderer, SDL_BLENDMODE_BLEND);
+    fill(a->renderer, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 0, 0, 0, 90 });
+    SDL_SetRenderDrawBlendMode(a->renderer, SDL_BLENDMODE_NONE);
+    draw_text_centered(a->renderer, SCREEN_W / 2, SCREEN_H - 100, 2, "LOADING", COL_TEXT);
+    draw_text_centered(a->renderer, SCREEN_W / 2, SCREEN_H - 60, 1, level->title, COL_DIM);
+    SDL_RenderPresent(a->renderer);
+    SDL_DestroyTexture(art);
 }
 
 static void splash(app *a, const char *title, const char *subtitle)
@@ -609,6 +632,7 @@ static void start_level(app *a)
         a->chart_index = 0;
     }
     default_palette(&a->chartset);
+    splash_song(a, level);
 
     bb_sprites_unload(&a->sprites);
     char level_dir[PATH_MAX_LEN];
@@ -628,7 +652,6 @@ static void start_level(app *a)
     a->audio_loaded = 0;
     a->paused = 0;
     if (level->song && level->song[0]) {
-        splash(a, "LOADING MUSIC", level->title);
         double load_started = now_seconds();
         if (audio_load(level->song) == 0) {
             audio_play();
@@ -1086,112 +1109,278 @@ static int split_chart_names(const bb_level *level, char names[][48], int max)
     return count;
 }
 
-/* The level list shows the pack's own thumbnail; it is loaded once per row. */
-static void ensure_thumb(app *a)
+/* Circular portraits for the level carousel: the card's own thumb.png,
+ * cover-cropped to a square and masked to a disc, cached per level. */
+static SDL_Texture *portrait_for(app *a, int level_index)
 {
-    if (a->thumb_level == a->level_index) {
-        return;
+    if (level_index < 0 || level_index >= a->install.level_count) {
+        return NULL;
     }
-    if (a->thumb) {
-        SDL_DestroyTexture(a->thumb);
-        a->thumb = NULL;
+    for (int i = 0; i < 3; i++) {
+        if (a->portrait_index[i] == level_index) {
+            return a->portraits[i];
+        }
     }
-    a->thumb_level = a->level_index;
-    const bb_level *level = current_level(a);
-    if (!level) {
-        return;
-    }
+
+    const bb_level *level = &a->install.levels[level_index];
     char path[PATH_MAX_LEN];
     snprintf(path, sizeof(path), "%s/%s/thumb.png", level->root, level->dir);
-    a->thumb = IMG_LoadTexture(a->renderer, path);
+    SDL_Surface *raw = IMG_Load(path);
+    if (!raw) {
+        return NULL;
+    }
+
+    enum { PORTRAIT_SIZE = 256 };
+    SDL_Surface *square = SDL_CreateRGBSurfaceWithFormat(0, PORTRAIT_SIZE, PORTRAIT_SIZE, 32,
+                                                         SDL_PIXELFORMAT_ARGB8888);
+    if (!square) {
+        SDL_FreeSurface(raw);
+        return NULL;
+    }
+    int side = raw->w < raw->h ? raw->w : raw->h;
+    SDL_Rect crop = { (raw->w - side) / 2, (raw->h - side) / 2, side, side };
+    SDL_BlitScaled(raw, &crop, square, NULL);
+    SDL_FreeSurface(raw);
+
+    SDL_LockSurface(square);
+    Uint32 *pixels = (Uint32 *)square->pixels;
+    int pitch = square->pitch / 4;
+    float centre = PORTRAIT_SIZE / 2.0f;
+    float radius = centre - 2.0f;
+    for (int y = 0; y < PORTRAIT_SIZE; y++) {
+        for (int x = 0; x < PORTRAIT_SIZE; x++) {
+            float dx = (float)x + 0.5f - centre;
+            float dy = (float)y + 0.5f - centre;
+            float distance = sqrtf(dx * dx + dy * dy);
+            Uint8 red, green, blue, alpha;
+            SDL_GetRGBA(pixels[y * pitch + x], square->format, &red, &green, &blue, &alpha);
+            if (distance > radius) {
+                alpha = 0;
+            } else if (distance > radius - 1.5f) {
+                alpha = (Uint8)((float)alpha * (radius - distance) / 1.5f);
+            }
+            pixels[y * pitch + x] = SDL_MapRGBA(square->format, red, green, blue, alpha);
+        }
+    }
+    SDL_UnlockSurface(square);
+
+    SDL_Texture *texture = SDL_CreateTextureFromSurface(a->renderer, square);
+    SDL_FreeSurface(square);
+    if (texture) {
+        SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+    }
+    int slot = level_index % 3;
+    if (a->portraits[slot]) {
+        SDL_DestroyTexture(a->portraits[slot]);
+    }
+    a->portraits[slot] = texture;
+    a->portrait_index[slot] = level_index;
+    return texture;
+}
+
+static void fill_disc(SDL_Renderer *r, int cx, int cy, int radius, SDL_Color color)
+{
+    for (int y = -radius; y <= radius; y++) {
+        int half = (int)(sqrtf((float)(radius * radius - y * y)) + 0.5f);
+        fill(r, cx - half, cy + y, half * 2 + 1, 1, color);
+    }
+}
+
+static void draw_disc_ring(SDL_Renderer *r, int cx, int cy, int radius, int thickness, SDL_Color color)
+{
+    int inner_radius = radius - thickness;
+    for (int y = -radius; y <= radius; y++) {
+        int outer = (int)(sqrtf((float)(radius * radius - y * y)) + 0.5f);
+        if (y > -inner_radius && y < inner_radius) {
+            int inner = (int)(sqrtf((float)(inner_radius * inner_radius - y * y)) + 0.5f);
+            fill(r, cx - outer, cy + y, outer - inner, 1, color);
+            fill(r, cx + inner + 1, cy + y, outer - inner, 1, color);
+        } else {
+            fill(r, cx - outer, cy + y, outer * 2 + 1, 1, color);
+        }
+    }
+}
+
+static void draw_chevron(SDL_Renderer *r, int x, int y, int direction, SDL_Color color)
+{
+    SDL_SetRenderDrawColor(r, color.r, color.g, color.b, color.a);
+    for (int i = 0; i < 3; i++) {
+        if (direction < 0) {
+            SDL_RenderDrawLine(r, x + 10 + i, y, x + i, y + 10);
+            SDL_RenderDrawLine(r, x + i, y + 10, x + 10 + i, y + 20);
+        } else {
+            SDL_RenderDrawLine(r, x + i, y, x + 10 + i, y + 10);
+            SDL_RenderDrawLine(r, x + 10 + i, y + 10, x + i, y + 20);
+        }
+    }
+}
+
+static void draw_lock(SDL_Renderer *r, int cx, int cy, SDL_Color color)
+{
+    draw_disc_ring(r, cx, cy - 6, 13, 4, color);
+    fill(r, cx - 17, cy - 2, 34, 26, color);
+    fill(r, cx - 4, cy + 6, 8, 10, (SDL_Color){ 18, 18, 22, 255 });
+}
+
+/* First two words of the level title: "Virgin Newbie" -> VIRGIN / NEWBIE. */
+static void rank_words(const bb_level *level, char *rank, size_t rank_size, char *next, size_t next_size)
+{
+    rank[0] = '\0';
+    next[0] = '\0';
+    if (!level || !level->title) {
+        return;
+    }
+    const char *cursor = level->title;
+    while (*cursor == ' ') {
+        cursor++;
+    }
+    size_t len = 0;
+    while (*cursor && *cursor != ' ' && len + 1 < rank_size) {
+        rank[len++] = *cursor++;
+    }
+    rank[len] = '\0';
+    while (*cursor == ' ') {
+        cursor++;
+    }
+    len = 0;
+    while (*cursor && *cursor != ' ' && len + 1 < next_size) {
+        next[len++] = *cursor++;
+    }
+    next[len] = '\0';
+    if (!next[0]) {
+        snprintf(next, next_size, "MAX");
+    }
 }
 
 static void draw_menu(app *a)
 {
     SDL_Renderer *r = a->renderer;
-    fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
 
-    draw_text(r, 60, 42, 4, "BEAT BANGER NX", COL_TEXT);
-    draw_text(r, 60, 92, 2, "SELECT A LEVEL", COL_DIM);
-
-    if (a->install.source == BB_SOURCE_VERIFIED) {
-        char status[160];
-        snprintf(status, sizeof(status), "VERIFIED - %d FILES", a->install.verified_files);
-        draw_text(r, 60, 120, 1, status, COL_GOOD);
-    } else {
-        draw_text(r, 60, 120, 1, "UNVERIFIED - YOUR FILES", COL_DIM);
-    }
-    draw_text(r, 60, 134, 1, a->install.root, COL_DIM);
-    if (a->install.engine && a->install.engine[0]) {
-        draw_text(r, 60, 148, 1, a->install.engine, COL_DIM);
+    /* Diagonal argyle backdrop from the retail level select. */
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 10, 10, 13, 255 });
+    SDL_SetRenderDrawColor(r, 19, 19, 24, 255);
+    for (int x = -SCREEN_H; x < SCREEN_W + SCREEN_H; x += 30) {
+        SDL_RenderDrawLine(r, x, 0, x + SCREEN_H, SCREEN_H);
+        SDL_RenderDrawLine(r, x, 0, x - SCREEN_H, SCREEN_H);
     }
 
-    /* Volume header in top-left corner: big white "VOLUME X" + orange subtitle. */
-    if (a->volume_count > 0) {
-        const char *pack = a->volume_names[a->volume_index];
-        draw_text(r, 60, 170, 4, volume_header(pack), COL_TEXT);
-        draw_text(r, 60, 206, 1, volume_subtitle(pack), COL_ORANGE);
-        draw_text(r, 60, 220, 1, "L/R SWITCH VOLUME", COL_DIM);
-    }
-
-    const int rows = 7;
     int vol_start = a->volume_start[a->volume_index];
     int vol_end = vol_start + a->volume_levels[a->volume_index];
-
-    /* Clamp level_index into the current volume. */
+    if (vol_end <= vol_start) {
+        return;
+    }
     if (a->level_index < vol_start) {
         a->level_index = vol_start;
     }
     if (a->level_index >= vol_end) {
         a->level_index = vol_end - 1;
     }
-    if (a->level_index < a->menu_offset) {
-        a->menu_offset = a->level_index;
+    int count = vol_end - vol_start;
+    int position = a->level_index - vol_start;
+    const bb_level *level = &a->install.levels[a->level_index];
+    const char *pack = a->volume_names[a->volume_index];
+
+    /* Volume header, top left. */
+    draw_text(r, 58, 46, 3, volume_header(pack), COL_TEXT);
+    draw_text(r, 60, 98, 1, volume_subtitle(pack), COL_ORANGE);
+
+    /* Volume tabs on a rail, top middle. */
+    int rail_x0 = 500, rail_x1 = 780, rail_y = 92;
+    fill(r, rail_x0, rail_y, rail_x1 - rail_x0, 2, (SDL_Color){ 120, 120, 132, 255 });
+    int step = rail_x1 - rail_x0;
+    if (a->volume_count > 1) {
+        step /= a->volume_count - 1;
     }
-    if (a->level_index >= a->menu_offset + rows) {
-        a->menu_offset = a->level_index - rows + 1;
+    for (int i = 0; i < a->volume_count && i < 6; i++) {
+        int x = rail_x0 + step * i;
+        SDL_Color color = i == a->volume_index ? COL_TEXT : (SDL_Color){ 110, 110, 122, 255 };
+        for (int dy = -8; dy <= 8; dy++) {
+            int half = 8 - (dy < 0 ? -dy : dy);
+            fill(r, x - half, rail_y + 1 + dy, half * 2, 1, color);
+        }
     }
-    if (a->menu_offset < vol_start) {
-        a->menu_offset = vol_start;
+    char tab[32];
+    snprintf(tab, sizeof(tab), "VOL.%d", a->volume_index + 1);
+    draw_text(r, rail_x0 + step * a->volume_index, 112, 1, tab, (SDL_Color){ 205, 205, 215, 255 });
+
+    /* Rank, top right, with the capsule under it. */
+    char rank[48], next_rank[48];
+    rank_words(level, rank, sizeof(rank), next_rank, sizeof(next_rank));
+    int right = SCREEN_W - 58;
+    int value_w = text_width(rank, 2);
+    draw_text(r, right - value_w - text_width("RANK: ", 2), 52, 2, "RANK:", COL_ORANGE);
+    draw_text(r, right - value_w, 52, 2, rank, COL_TEXT);
+
+    int bar_w = 244, bar_h = 16, bar_y = 96;
+    int bar_x = right - bar_w;
+    SDL_Color track = { 38, 38, 46, 255 };
+    fill(r, bar_x, bar_y, bar_w, bar_h, track);
+    fill_disc(r, bar_x, bar_y + bar_h / 2, bar_h / 2, track);
+    fill_disc(r, bar_x + bar_w, bar_y + bar_h / 2, bar_h / 2, track);
+    int filled = bar_w * (position + 1) / count;
+    if (filled > bar_h) {
+        fill(r, bar_x, bar_y, filled, bar_h, COL_TEXT);
+        fill_disc(r, bar_x, bar_y + bar_h / 2, bar_h / 2, COL_TEXT);
+        fill_disc(r, bar_x + filled, bar_y + bar_h / 2, bar_h / 2, COL_TEXT);
     }
 
-    for (int row = 0; row < rows; row++) {
-        int index = a->menu_offset + row;
+    char next_line[80];
+    snprintf(next_line, sizeof(next_line), "NEXT RANK: %s", next_rank);
+    draw_text(r, right - text_width(next_line, 1), 120, 1, next_line, COL_TEXT);
+
+    /* Carousel: the selected level big in the middle, the next cards in dark
+     * rings to the right, locked when the level still has no song. */
+    int centre_x = SCREEN_W / 2, centre_y = 326, radius = 116;
+    for (int offset = 2; offset >= 1; offset--) {
+        int index = a->level_index + offset;
         if (index >= vol_end) {
-            break;
+            continue;
         }
-        const bb_level *level = &a->install.levels[index];
-        int y = 246 + row * 62;
-        if (index == a->level_index) {
-            fill(r, 40, y - 10, SCREEN_W - 80, 54, (SDL_Color){ 22, 46, 34, 255 });
-            draw_text(r, 56, y, 2, ">", COL_GOOD);
-        }
-        draw_text(r, 92, y, 2, level->title, index == a->level_index ? COL_TEXT : COL_DIM);
-
-        if (level->coming_soon) {
-            /* Replace the character/notes line with "COMING SOON" in orange. */
-            draw_text(r, 92, y + 24, 1, "COMING SOON", COL_ORANGE);
+        int cx = centre_x + offset * 320;
+        const bb_level *other = &a->install.levels[index];
+        fill_disc(r, cx, centre_y + 20, 92, (SDL_Color){ 26, 26, 32, 255 });
+        draw_disc_ring(r, cx, centre_y + 20, 92, 4, (SDL_Color){ 60, 60, 70, 255 });
+        if (other->coming_soon) {
+            draw_lock(r, cx, centre_y + 16, (SDL_Color){ 120, 120, 132, 255 });
+            draw_text_centered(r, cx, centre_y + 66, 1, "LOCKED", (SDL_Color){ 120, 120, 132, 255 });
         } else {
-            char buffer[160];
-            snprintf(buffer, sizeof(buffer), "%s  %d CHARTS  %d NOTES%s", level->character, level->chart_count,
-                     level->note_count, level->song_ok ? "" : "  [NO AUDIO]");
-            draw_text(r, 92, y + 24, 1, buffer, COL_DIM);
+            SDL_Texture *art = portrait_for(a, index);
+            if (art) {
+                SDL_SetTextureColorMod(art, 96, 96, 106);
+                SDL_Rect dst = { cx - 84, centre_y + 20 - 84, 168, 168 };
+                SDL_RenderCopy(r, art, NULL, &dst);
+                SDL_SetTextureColorMod(art, 255, 255, 255);
+            }
         }
     }
 
-    ensure_thumb(a);
-    if (a->thumb && !a->install.levels[a->level_index].coming_soon) {
-        SDL_Rect dst = { SCREEN_W - 340, 186, 300, 168 };
-        SDL_RenderCopy(r, a->thumb, NULL, &dst);
-    } else if (a->install.levels[a->level_index].coming_soon) {
-        draw_text_centered(r, SCREEN_W - 190, 260, 3, "COMING SOON", COL_ORANGE);
+    fill_disc(r, centre_x, centre_y, radius, (SDL_Color){ 24, 24, 30, 255 });
+    draw_disc_ring(r, centre_x, centre_y, radius, 6, COL_TEXT);
+    if (level->coming_soon) {
+        draw_lock(r, centre_x, centre_y - 12, COL_ORANGE);
+        draw_text_centered(r, centre_x, centre_y + 44, 2, "COMING SOON", COL_ORANGE);
+    } else {
+        SDL_Texture *art = portrait_for(a, a->level_index);
+        if (art) {
+            int inner = radius - 8;
+            SDL_Rect dst = { centre_x - inner, centre_y - inner, inner * 2, inner * 2 };
+            SDL_RenderCopy(r, art, NULL, &dst);
+        }
     }
 
-    char footer[160];
-    snprintf(footer, sizeof(footer), "%d / %d LEVELS", a->volume_levels[a->volume_index],
-             a->install.level_count);
-    draw_text(r, 60, SCREEN_H - 70, 2, footer, COL_DIM);
-    draw_text(r, 60, SCREEN_H - 40, 2, "L/R VOLUME   A DIFFICULTY  B BACK  X RESCAN  + QUIT", COL_TEXT);
+    /* Title block under the carousel, with the page chevrons. */
+    draw_text_centered(r, centre_x, 500, 4, level->character, COL_TEXT);
+    draw_text_centered(r, centre_x, 574, 2, level->title, COL_TEXT);
+    draw_chevron(r, centre_x - 210, 570, -1, (SDL_Color){ 130, 130, 142, 255 });
+    draw_chevron(r, centre_x + 196, 570, 1, (SDL_Color){ 130, 130, 142, 255 });
+
+    /* Round back button, bottom left. */
+    fill_disc(r, 78, 668, 26, (SDL_Color){ 58, 58, 70, 255 });
+    draw_chevron(r, 64, 656, -1, COL_TEXT);
+
+    const char *hint = "A PLAY   B BACK   L/R VOLUME   X RESCAN";
+    draw_text(r, SCREEN_W - 58 - text_width(hint, 1), SCREEN_H - 34, 1, hint,
+              (SDL_Color){ 110, 110, 122, 255 });
 }
 
 static void draw_difficulty(app *a)
@@ -1491,7 +1680,9 @@ int main(int argc, char **argv)
 {
     app a;
     memset(&a, 0, sizeof(a));
-    a.thumb_level = -1;
+    for (int i = 0; i < 3; i++) {
+        a.portrait_index[i] = -1;
+    }
     a.miss_lane = -1;
     a.hit_lane = -1;
 
@@ -1678,6 +1869,12 @@ int main(int argc, char **argv)
                 a.level_index--;
             }
             if (pressed(a.pad_now.down, a.pad_prev.down) && a.level_index + 1 < vol_end) {
+                a.level_index++;
+            }
+            if (pressed(a.pad_now.left, a.pad_prev.left) && a.level_index > vol_start) {
+                a.level_index--;
+            }
+            if (pressed(a.pad_now.right, a.pad_prev.right) && a.level_index + 1 < vol_end) {
                 a.level_index++;
             }
             if (pressed(a.pad_now.l, a.pad_prev.l) && a.volume_index > 0) {
@@ -1896,8 +2093,10 @@ int main(int argc, char **argv)
     blog("exit");
     bb_sprites_unload(&a.sprites);
     video_close();
-    if (a.thumb) {
-        SDL_DestroyTexture(a.thumb);
+    for (int i = 0; i < 3; i++) {
+        if (a.portraits[i]) {
+            SDL_DestroyTexture(a.portraits[i]);
+        }
     }
     audio_unload();
     if (a.pad) {

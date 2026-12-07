@@ -515,7 +515,7 @@ static int g_audio_started = 0;
 
 static void video_audio_queue_frame(void)
 {
-    if (!g_audio_frame || g_audio_frame->nb_samples <= 0 || !g_audio_resampler) {
+    if (!g_audio_frame || g_audio_frame->nb_samples <= 0) {
         return;
     }
 
@@ -625,6 +625,19 @@ int video_audio_open(void)
         return -1;
     }
 
+    /* The resampler has to exist before the first decoded frame is queued;
+     * creating it lazily inside the queue path never ran because the queue
+     * path bailed out on a NULL resampler, which left every climax clip
+     * silent. */
+    if (!g_audio_resampler) {
+        g_audio_resampler = SDL_NewAudioStream(
+            AUDIO_F32SYS, (Uint8)g_audio_codec_ctx->ch_layout.nb_channels,
+            g_audio_codec_ctx->sample_rate, AUDIO_S16SYS, 2, 48000);
+        if (!g_audio_resampler) {
+            SDL_Log("video audio: resampler failed: %s", SDL_GetError());
+        }
+    }
+
     SDL_AudioSpec want;
     SDL_zero(want);
     want.freq = 48000;
@@ -662,9 +675,13 @@ static void video_audio_queue_or_hold(double audio_tb, double t)
         return; /* queued */
     }
     /* Hold this frame for the next call. */
-    if (g_audio_hold_frame) {
-        av_frame_unref(g_audio_hold_frame);
+    if (!g_audio_hold_frame) {
+        g_audio_hold_frame = av_frame_alloc();
+        if (!g_audio_hold_frame) {
+            return;
+        }
     }
+    av_frame_unref(g_audio_hold_frame);
     av_frame_ref(g_audio_hold_frame, g_audio_frame);
 }
 
@@ -680,13 +697,12 @@ void video_audio_decode_to(double t)
 
     /* First: process any held frame from the previous call. */
     if (g_audio_hold_frame) {
+        av_frame_unref(g_audio_frame);
         av_frame_ref(g_audio_frame, g_audio_hold_frame);
         av_frame_unref(g_audio_hold_frame);
-        g_audio_hold_frame = NULL;
         video_audio_queue_or_hold(audio_tb, t);
         if (g_audio_hold_frame) {
             /* Still too early, keep holding. */
-            av_frame_ref(g_audio_hold_frame, g_audio_frame);
             av_frame_unref(g_audio_frame);
             return;
         }

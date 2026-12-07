@@ -3,6 +3,37 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 5.2: retail level select, song splash, climax audio fix
+
+* **Level select**: `draw_menu` is now the carousel from the reference shot
+  instead of a list. Argyle backdrop, `VOLUME N` + subtitle top left, volume
+  diamonds on a rail top middle, `RANK` / `NEXT RANK` with a progress capsule
+  top right, the selected level's `thumb.png` masked to a disc in a white ring,
+  the next two cards dimmed to its right (a `LOCKED` padlock for levels with no
+  song), the character name and level title underneath with page chevrons, and
+  the round back button bottom left.
+* **Portraits**: `portrait_for()` cover-crops `thumb.png` to a square, masks it
+  to an anti-aliased circle and keeps the last three per level, so moving the
+  selection does not re-decode every frame.
+* **Rank line**: the level title's two words drive `RANK` / `NEXT RANK` ("Virgin
+  Newbie" -> `VIRGIN` / `NEWBIE`), and the capsule fills by position in the
+  volume. There is still no persisted rank, so this is display only.
+* **Navigation**: D-pad left/right and up/down both move the carousel; `A`
+  still opens the difficulty screen, `B` returns to the title, L/R switch
+  volumes, `X` rescans.
+* **Loading splash**: `start_level` now shows the level's own `splash.png`
+  full-screen (with `LOADING` and the level title) while the chart, sheets and
+  song decode, instead of the plain text splash. Falls back to the text splash
+  when a level ships no art.
+* **Climax audio**: the end-level `.ogv` audio was never queued. The lazy
+  resampler was created inside `video_audio_queue_frame`, but that function
+  bailed out first when the resampler was still NULL, so the branch could
+  never run. `video_audio_open` now creates the resampler up front, and the
+  held-frame path allocates its frame instead of referencing a NULL one.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.2`.
+
+---
+
 ## 2026-12-07 — 5.1: vector text, and a quieter resume countdown
 
 * **Font**: the 5x7 bitmap face is no longer what the UI draws. A printable
