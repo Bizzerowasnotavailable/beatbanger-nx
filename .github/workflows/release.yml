@@ -22,17 +22,21 @@ jobs:
       DEVKITPRO: /opt/devkitpro
 
     steps:
-      # Toolchain first: the image does not guarantee git (needed by the
-      # checkout action) or the SDL2 portlibs the link step needs. The build
-      # used to go through `tools/bbforge.py`, which needs a Python the image
-      # does not ship, so CI calls make directly instead.
+      # The devkitA64 image is Debian based and keeps devkitPro's packages in
+      # its own self-contained pacman under /opt/devkitpro/pacman; plain
+      # `pacman` is not on PATH, which is what failed the v0.1.9 run.
       - name: Toolchain and portlibs
         run: |
-          pacman -Syu --noconfirm
-          pacman -S --needed --noconfirm \
-            git make \
+          set -eu
+          PACMAN="$(command -v dkp-pacman || true)"
+          if [ -z "$PACMAN" ]; then PACMAN=/opt/devkitpro/pacman/bin/pacman; fi
+          "$PACMAN" -Syyu --noconfirm
+          "$PACMAN" -S --needed --noconfirm \
             switch-sdl2 switch-sdl2_image switch-mesa switch-libdrm_nouveau
-          pacman -Q switch-sdl2 switch-sdl2_image switch-mesa switch-libdrm_nouveau
+          "$PACMAN" -Q switch-sdl2 switch-sdl2_image switch-mesa switch-libdrm_nouveau
+          if ! command -v git >/dev/null 2>&1; then
+            apt-get update && apt-get install -y --no-install-recommends git
+          fi
           make --version | head -1
           test -f "$DEVKITPRO/libnx/switch_rules"
 
