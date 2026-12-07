@@ -3,6 +3,27 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 5.8: settings and rank persist in one text file
+
+* **One file**: `sdmc:/switch/beatbanger-nx.txt` now holds the rank EXP and all
+  three options as `key=value` lines (`exp`, `note_scroll`, `botplay`,
+  `skip_ending`). It is parsed once at boot and rewritten whenever a toggle
+  changes or a run awards EXP, so a reboot no longer resets the scroll mode or
+  botplay. The old `beatbanger-nx.progress` file is read once and migrated when
+  the new file does not exist.
+* **Options**: toggling any option saves immediately; the screen footer now
+  says `SAVED TO sdmc:/switch/beatbanger-nx.txt` instead of warning that
+  settings last for the session.
+* **Logging**: boot logs the loaded values and the legacy migration, and each
+  save from the options screen is logged.
+* **Docs**: README gains the settings file format (and reset instructions), the
+  Credits list stb_truetype and the Roboto subset, the roadmap is now 14 of 22
+  milestones (menu parity, splash screens, climax audio, ranks and saved
+  settings marked done), and the version badges say 5.8.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.8`.
+
+---
+
 ## 2026-12-07 — 5.7: both carousel neighbours, pulsing portraits
 
 * **Previous and next**: the level select now draws one card on each side of the

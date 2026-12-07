@@ -28,7 +28,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "5.7"
+#define BB_VERSION   "5.8"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -188,40 +188,81 @@ static const int RANK_EXP[] = { 0, 100, 200, 300, 500, 1000, 3000, 9999 };
 #define RANK_COUNT ((int)(sizeof(RANK_NAMES) / sizeof(RANK_NAMES[0])))
 
 static int g_exp;
-static const char *g_progress_path = "sdmc:/switch/beatbanger-nx.progress";
+static const char *g_settings_path = "sdmc:/switch/beatbanger-nx.txt";
+static const char *g_legacy_progress_path = "sdmc:/switch/beatbanger-nx.progress";
 
-static void progress_load(void)
+/* One plain text file holds the rank progress and the options:
+ *
+ *   exp=250
+ *   note_scroll=1
+ *   botplay=0
+ *   skip_ending=0
+ *
+ * It is read once at boot and rewritten whenever something changes, so the
+ * settings survive a reboot the way the retail options do. */
+static void settings_save(const app *a)
 {
-    FILE *handle = fopen(g_progress_path, "rb");
+    FILE *handle = fopen(g_settings_path, "wb");
     if (!handle) {
+        blog("settings: cannot write %s", g_settings_path);
         return;
     }
-    int value = 0;
-    if (fscanf(handle, "%d", &value) == 1 && value > 0) {
-        g_exp = value;
-    }
+    fprintf(handle, "exp=%d\n", g_exp);
+    fprintf(handle, "note_scroll=%d\n", a->scroll_side ? 1 : 0);
+    fprintf(handle, "botplay=%d\n", a->botplay ? 1 : 0);
+    fprintf(handle, "skip_ending=%d\n", a->skip_ending ? 1 : 0);
     fclose(handle);
-    blog("progress: exp=%d rank=%s", g_exp, RANK_NAMES[0]);
 }
 
-static void progress_save(void)
+static void settings_load(app *a)
 {
-    FILE *handle = fopen(g_progress_path, "wb");
+    FILE *handle = fopen(g_settings_path, "rb");
     if (!handle) {
+        /* Migrate the 5.x EXP-only file the first time the new one is needed. */
+        handle = fopen(g_legacy_progress_path, "rb");
+        if (!handle) {
+            blog("settings: none yet");
+            return;
+        }
+        int legacy = 0;
+        if (fscanf(handle, "%d", &legacy) == 1 && legacy > 0) {
+            g_exp = legacy;
+        }
+        fclose(handle);
+        blog("settings: migrated exp=%d from the old progress file", g_exp);
+        settings_save(a);
         return;
     }
-    fprintf(handle, "%d\n", g_exp);
+
+    char line[128];
+    while (fgets(line, sizeof(line), handle)) {
+        int value = 0;
+        if (sscanf(line, "exp=%d", &value) == 1) {
+            g_exp = value;
+        } else if (sscanf(line, "note_scroll=%d", &value) == 1) {
+            a->scroll_side = value != 0;
+        } else if (sscanf(line, "botplay=%d", &value) == 1) {
+            a->botplay = value != 0;
+        } else if (sscanf(line, "skip_ending=%d", &value) == 1) {
+            a->skip_ending = value != 0;
+        }
+    }
     fclose(handle);
+    if (g_exp < 0) {
+        g_exp = 0;
+    }
+    blog("settings: exp=%d scroll=%d botplay=%d skip=%d", g_exp, a->scroll_side, a->botplay,
+         a->skip_ending);
 }
 
-static void progress_award(int amount)
+static void progress_award(app *a, int amount)
 {
     g_exp += amount;
     if (g_exp < 0) {
         g_exp = 0;
     }
     blog("exp %+d -> %d", amount, g_exp);
-    progress_save();
+    settings_save(a);
 }
 
 static int rank_index(void)
@@ -926,7 +967,7 @@ static void finish_run(app *a)
 {
     if (!a->result_counted) {
         a->result_counted = 1;
-        progress_award(a->state.failed ? -10 : 50 + 50 * a->chart_index);
+        progress_award(a, a->state.failed ? -10 : 50 + 50 * a->chart_index);
     }
     audio_stop();
     a->view = VIEW_RESULTS;
@@ -1090,7 +1131,7 @@ static void abandon_run(app *a, view_t target)
      * run open (target VIEW_PLAY), so it is not penalised. */
     if (target != VIEW_PLAY && !a->result_counted) {
         a->result_counted = 1;
-        progress_award(-10);
+        progress_award(a, -10);
     }
     a->paused = 0;
     a->unpausing = 0;
@@ -1787,7 +1828,7 @@ static void draw_options(app *a)
     fill(r, 58, 40, 220, 9, (SDL_Color){ 226, 48, 74, 255 });
     fill(r, 58, 49, 150, 5, (SDL_Color){ 255, 47, 138, 255 });
     draw_text(r, 60, 70, 5, "OPTIONS", COL_TEXT);
-    draw_text(r, 60, 128, 1, "SETTINGS LAST FOR THIS SESSION ONLY", COL_DIM);
+    draw_text(r, 60, 128, 1, "SAVED TO sdmc:/switch/beatbanger-nx.txt", COL_DIM);
 
     int y = 230;
     if (a->options_index == 0) {
@@ -1967,7 +2008,7 @@ int main(int argc, char **argv)
     a.hit_lane = -1;
 
     log_open();
-    progress_load();
+    settings_load(&a);
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
         blog("SDL_Init failed: %s", SDL_GetError());
         return 1;
@@ -2106,7 +2147,8 @@ int main(int argc, char **argv)
             }
             break;
 
-        case VIEW_OPTIONS:
+        case VIEW_OPTIONS: {
+            int changed = 0;
             if (pressed(a.pad_now.up, a.pad_prev.up)) {
                 a.options_index = (a.options_index + 3) % 4;
             }
@@ -2116,23 +2158,33 @@ int main(int argc, char **argv)
             if (pressed(a.pad_now.left, a.pad_prev.left) || pressed(a.pad_now.right, a.pad_prev.right)) {
                 if (a.options_index == 0) {
                     a.scroll_side = !a.scroll_side;
+                    changed = 1;
                 } else if (a.options_index == 1) {
                     a.botplay = !a.botplay;
+                    changed = 1;
                 } else if (a.options_index == 2) {
                     a.skip_ending = !a.skip_ending;
+                    changed = 1;
                 }
             }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
                 if (a.options_index == 0) {
                     a.scroll_side = !a.scroll_side;
+                    changed = 1;
                 } else if (a.options_index == 1) {
                     a.botplay = !a.botplay;
+                    changed = 1;
                 } else if (a.options_index == 2) {
                     a.skip_ending = !a.skip_ending;
+                    changed = 1;
                 } else {
                     a.view = a.options_from_pause ? VIEW_PLAY : VIEW_TITLE;
                     a.options_from_pause = 0;
                 }
+            }
+            if (changed) {
+                settings_save(&a);
+                blog("settings: saved from options");
             }
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 a.view = a.options_from_pause ? VIEW_PLAY : VIEW_TITLE;
@@ -2142,6 +2194,7 @@ int main(int argc, char **argv)
                 draw_options(&a);
             }
             break;
+        }
 
         case VIEW_MENU: {
             int vol_start = a.volume_start[a.volume_index];

@@ -12,8 +12,8 @@
   <a href="https://github.com/Bizzerowasnotavailable/beatbanger-nx/stargazers">
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
-  <img alt="remake progress" src="https://img.shields.io/badge/remake_progress-7_of_13_milestones-e0a020?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-4.9-cat?style=for-the-badge">
+      <img alt="remake progress" src="https://img.shields.io/badge/remake_progress-14_of_22_milestones-e0a020?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-5.8-cat?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="720p on stock clocks" src="https://img.shields.io/badge/720p-stock_clocks-3fb950?style=for-the-badge">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
@@ -74,16 +74,18 @@ matched by observation.
 
 Status: pre-alpha. The engine, staging tooling, build path, song playback,
 menu music, sprite loops, title/level/difficulty/options screens, lives, pause,
-miss feedback and results grade work; background layers, post-processing, story
-cutscenes and the remaining menu screens are next. See [JOURNEY.md](JOURNEY.md)
-for what works, what is in progress, and what is explicitly out of scope.
+miss feedback, per-level splash, global (S)EXP rank and results grade work;
+options and rank are written to a plain text file and survive a reboot.
+Background layers, post-processing, story cutscenes and the remaining menu
+screens (extras, shop) are next. See [JOURNEY.md](JOURNEY.md) for what works,
+what is in progress, and what is explicitly out of scope.
 
 ## Roadmap
 
-Progress across 13 milestones:
+Progress across 22 milestones:
 
 ```
-██████████░░░░░░░░░░░░░░░░░░░  36%   (8 of 22 milestones)
+██████████████████░░░░░░░░░░░░  64%   (14 of 22 milestones)
 ```
 
 | # | Milestone | State |
@@ -96,19 +98,19 @@ Progress across 13 milestones:
 | 6 | Sprite and background rendering from your data | ✅ done |
 | 7 | Grading screen, difficulty handling | ✅ done |
 | 8 | Pause menu with 3-2-1 resume countdown | ✅ done |
-| 9 | Menu parity: settings, level select, pause | 🔲 not started |
+| 9 | Menu parity: settings, level select, pause | ✅ done |
 | 10 | Volume tabs (L/R), coming-soon marking | ✅ done |
 | 11 | Extras menu | 🔲 not started |
 | 12 | Shop | 🔲 not started |
 | 13 | Mod support | 🔲 not started |
-| 14 | Splash screens | 🔲 not started |
+| 14 | Splash screens | ✅ done |
 | 15 | Complete main menu | 🔲 not started |
 | 16 | Correct main menu music | 🔲 not started |
 | 17 | Cutscene implementation (`_common/cutscene` menu loop) | 🔲 not started |
-| 18 | Fix climax audio (Vorbis sync with `.ogv` video) | 🔲 not started |
-| 19 | Ranks | 🔲 not started |
+| 18 | Fix climax audio (Vorbis sync with `.ogv` video) | ✅ done |
+| 19 | Ranks | ✅ done |
 | 20 | Track unlocks | 🔲 not started |
-| 21 | Settings saved on a file | 🔲 not started |
+| 21 | Settings saved on a file | ✅ done |
 | 22 | Real hardware boot test | 🔲 not started |
 
 Detailed notes, bug lists and boot logs live in [JOURNEY.md](JOURNEY.md).
@@ -158,6 +160,24 @@ switch/beatbanger/<pack>/<level>/config/notes.cfg    <- bare data copy
 The boot log is written next to the NRO folder at
 `sdmc:/switch/beatbanger-nx.log` and lists every path that was probed.
 
+Settings and rank progress live in one plain text file next to it:
+
+```
+sdmc:/switch/beatbanger-nx.txt
+```
+
+```ini
+exp=250
+note_scroll=1
+botplay=0
+skip_ending=0
+```
+
+It is read at boot and rewritten whenever an option changes or a run awards
+EXP, so scroll mode, botplay, the ending skip and your rank survive a reboot.
+Delete the file to reset everything; `beatbanger-nx.progress` from older builds
+is migrated once and then left alone.
+
 Three integrity modes at boot:
 
 | Mode | When | What you see |
@@ -202,4 +222,6 @@ nro/       libnx + SDL2 Switch entry point
 * Beat Banger by Bunfan
 * libnx (MIT), devkitPro toolchain, SDL2 (zlib)
 * Vorbis decoding by stb_vorbis (public domain)
+* TrueType rasterising by stb_truetype (public domain)
+* Roboto Bold, subset to ASCII, Apache License 2.0 (see `FONT-LICENSE.txt`)
 * This repository's own code: MIT, see [LICENSE](LICENSE)
