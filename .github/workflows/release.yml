@@ -71,12 +71,12 @@ jobs:
             dist/SHA256SUMS
           generate_release_notes: true
           draft: false
-          prerelease: true
+          prerelease: false
           body: |
             Prebuilt `beatbanger-nx.nro` built from this tag by the devkitPro
             container in `.github/workflows/release.yml`.
 
-            **Pre-release.** Verified in the Eden Switch emulator, not on
-            hardware yet. The `.nro` contains no game data: it reads your own
-            Beat Banger install from `sdmc:/switch/beatbanger/`. See the README
-            for the three-step install.
+            Verified in the Eden Switch emulator, not on hardware yet. The
+            `.nro` contains no game data: it reads your own Beat Banger install
+            from `sdmc:/switch/beatbanger/`. See the README for the three-step
+            install.
