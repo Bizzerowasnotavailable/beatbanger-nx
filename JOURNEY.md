@@ -8,6 +8,43 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — 0.1.9: animation and camera run at the level's tempo
+
+Reported from a play test on `cathy_e1`: the sprite moved at about one frame
+per second and the camera crawled. Two separate clock mistakes were behind it.
+
+### Animation
+
+`bb_keyframes_frame` stepped **one sheet frame per beat**, so a six frame sheet
+needed six beats (2.86 s at 126 BPM) to cycle. The game runs the animation on
+every note, so one full sheet has to fit inside a beat: the beat is now split
+across `sheet_data.total` frames (79 ms each at 126 BPM).
+
+### Camera
+
+Camera keys were smoothstep-interpolated across the whole gap between keys, so
+a zoom drifted in over 15 s. Each key carries a `speed` value (0.5 s in the
+shipped levels) and the pose now belongs to the key: the camera holds the
+previous pose, moves into the key over `speed`, and holds it until the next
+move. `bb_kf_camera` gained `speed`, defaulted to 0.5 when a file omits it.
+
+### Beat offset
+
+After the tempo fix the animation still sat slightly ahead of the music. The
+song clock read `g_played_frames`, which the audio callback bumps as it fills a
+device buffer — 2048 samples, 42.7 ms at 48 kHz — that has not been heard yet.
+`audio_position` now subtracts that in-flight buffer, so the chart, the
+judgements and the picture all agree with what the speakers output.
+
+### Verified
+
+* `python tools/bbforge.py build` exit 0, `dist/beatbanger-nx.nro` 7.2 MiB.
+* User play test on Eden (`cathy_e1`): animation smooth and on the beat after
+the clock fix, camera hits its keys. Visuals were judged by the user; no
+screenshot was used as evidence.
+
+---
+
 ## 2026-12-07 — 0.1.8: sprites and camera from keyframes.cfg
 
 First picture: the play view is no longer flat rectangles over a dark

@@ -21,7 +21,7 @@ INCLUDES    := ../engine/include
 
 APP_TITLE   := Beat Banger NX
 APP_AUTHOR  := beatbanger-nx contributors
-APP_VERSION := 0.1.8
+APP_VERSION := 0.1.9
 
 # No icon: this repository ships no game art and no third party artwork.
 NO_ICON     := 1
