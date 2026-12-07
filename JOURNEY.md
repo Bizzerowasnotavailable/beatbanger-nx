@@ -3,6 +3,15 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 4.3: level folder shown beside song name
+
+* **Difficulty screen**: the level's origin folder (`level->dir`, e.g. `bb_vol1/cathy_e1`)
+  is now displayed below the song path, so you can tell where a level comes from
+  at a glance.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `4.3`.
+
+---
+
 ## 2026-12-07 — 4.2: pause menu with 3-2-1 resume countdown
 
 * **Pause menu**: recreated with a semi-transparent dark overlay, "PAUSED" title,
