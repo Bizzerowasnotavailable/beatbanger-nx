@@ -3,6 +3,15 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 4.8: volume header top-left, coming-soon replaces sprite
+
+* **Volume header**: level list shows current volume in top-left corner — big white "VOLUME X" with orange subtitle below ("THE AUDITION", "THE PROMOTION", "SPECIAL FEATURES"). L/R switch volumes.
+* **Coming soon replaces sprite**: unreleased levels (`coming_soon: true` in meta.cfg) keep their title on the left, but the character/notes line is replaced with "COMING SOON" in orange, and the character sprite on the right becomes a centered orange "COMING SOON". Pressing A on a coming-soon level is blocked.
+* **Base pack ignored**: `base` is excluded from volume tabs; only `bb_vol_1`, `bb_vol_2` and `bb_extras` appear.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `4.8`.
+
+---
+
 ## 2026-12-07 — 4.7: volume tabs ignore base, coming-soon replaces sprite
 
 * **Volume filtering**: the `base` pack is now ignored when building volume
