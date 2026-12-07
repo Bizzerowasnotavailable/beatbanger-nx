@@ -3,6 +3,15 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 4.9: skip base pack during level scan
+
+* **Scan filter**: `collect_levels()` in `bb_scan.c` now skips the `base` pack
+  directory entirely — base levels are no longer fetched or indexed. Only
+  `bb_vol_1` (vol1), `bb_vol_2` (vol2) and `bb_extras` (extra) are scanned.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `4.9`.
+
+---
+
 ## 2026-12-07 — 4.8: volume header top-left, coming-soon replaces sprite
 
 * **Volume header**: level list shows current volume in top-left corner — big white "VOLUME X" with orange subtitle below ("THE AUDITION", "THE PROMOTION", "SPECIAL FEATURES"). L/R switch volumes.
