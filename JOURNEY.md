@@ -3,6 +3,16 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 4.4: level folder always shown on difficulty screen
+
+* **Difficulty screen**: the level's origin folder (`level->dir`, e.g. `bb_vol1/cathy_e1`)
+  now displays below the song path even when the level has no audio track, so
+  tracks like "lets bang", "breaking and entering" and "a night to remember"
+  show where they come from instead of appearing folder-less.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `4.4`.
+
+---
+
 ## 2026-12-07 — 4.3: level folder shown beside song name
 
 * **Difficulty screen**: the level's origin folder (`level->dir`, e.g. `bb_vol1/cathy_e1`)

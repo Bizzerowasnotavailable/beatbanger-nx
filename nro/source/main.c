@@ -27,7 +27,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "4.3"
+#define BB_VERSION   "4.4"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -1006,9 +1006,9 @@ static void draw_difficulty(app *a)
     draw_text(r, 60, 100, 1, buffer, COL_DIM);
     if (level && level->song && level->song[0]) {
         draw_text(r, 60, 116, 1, level->song, COL_DIM);
-        if (level->dir && level->dir[0]) {
-            draw_text(r, 60, 130, 1, level->dir, COL_DIM);
-        }
+    }
+    if (level && level->dir && level->dir[0]) {
+        draw_text(r, 60, 130, 1, level->dir, COL_DIM);
     }
     draw_text(r, 60, 170, 2, "SELECT DIFFICULTY", COL_DIM);
 
