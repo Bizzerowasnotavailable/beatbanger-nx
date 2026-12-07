@@ -3,7 +3,7 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
-## 2026-12-07 — 0.3.1: actual .ogv climax video at the ending
+## 2026-12-07 — 0.3.1: .ogv climax video at the ending, plus SKIP TO ENDING option
 
 The sprite-loop ending was replaced with real `.ogv` climax video playback,
 matching the original game. The build now links devkitPro's portlib FFmpeg
@@ -27,11 +27,15 @@ new portlib had to be ported.
   ending; when `video_set_time` reports the clip is over, the view switches to
   `VIEW_RESULTS`. The "ENDING" label is still shown.
 * `main` calls `video_close()` at cleanup.
-* BOTPLAY, the first-note hit window, lane mapping and all other 0.3.1 behavior
-  are unchanged.
+
+**SKIP TO ENDING** — new OPTIONS toggle. When ON, starting a level jumps
+straight to the last 4 notes of the song: all earlier notes are marked judged
+(skipped), the clock starts at the 4th-to-last note's timestamp, and the play
+view continues from there to the climax video. Lets you reach the ending
+without playing the entire song. Resets each session, like BOTPLAY.
 
 **SHA-256:** `cf47ac3d99b3b719beff61c9717abbbf574a6799d88fb38e93131b79acaded65` (build
-before video); rebuilt NRO is 20.4 MiB.
+before video); rebuilt NRO is 20.5 MiB.
 
 Target: **720p, stock clocks, homebrew `.nro`**, original game data loaded from
 the user's own copy. No game data is committed; the one exception is the

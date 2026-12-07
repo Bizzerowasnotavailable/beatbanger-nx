@@ -71,11 +71,14 @@ typedef struct {
     double freeze_time;
     int scroll_side; /* bb_scroll_mode for the play view */
     int botplay;     /* OPTIONS: the game scores every note itself */
+    int skip_ending; /* OPTIONS: start at the last 4 notes, straight to the climax */
     int menu_index;
     int options_index;
 
     double song_time;
     double song_started;
+    double skip_start_time; /* song_time to begin at when skip_ending is on */
+    double skip_started;    /* wall clock when skip began, -1.0 when inactive */
     double end_time;
     int ending; /* chart is over: let the last sheet finish on its own */
     double ending_at;
@@ -530,8 +533,28 @@ static void start_level(app *a)
     a->cursor = 0;
     a->last_judgement = BB_JUDGE_COUNT;
     a->last_judgement_at = -10.0;
+    a->skip_started = -1.0;
+    /* SKIP TO ENDING: start at the last 4 notes, straight to the climax. */
+    if (a->skip_ending && chart->note_count > 0) {
+        int skip_to = chart->note_count - 4;
+        if (skip_to < 0) {
+            skip_to = 0;
+        }
+        for (int i = 0; i < skip_to; i++) {
+            a->judged[i] = 1;
+        }
+        a->cursor = skip_to;
+        a->skip_start_time = (double)chart->notes[skip_to].t;
+        a->skip_started = now_seconds();
+        blog("skip: starting at note %d of %d (t=%.2f)", skip_to, chart->note_count,
+             a->skip_start_time);
+    }
     a->song_started = now_seconds();
-    a->song_time = -level->song_offset;
+    if (a->skip_started >= 0.0) {
+        a->song_time = a->skip_start_time - level->song_offset;
+    } else {
+        a->song_time = -level->song_offset;
+    }
 
     /* The chart's last note hands over to a short climax clip. There is no
      * Theora decoder in this build, but the container still reports its
@@ -1096,9 +1119,18 @@ static void draw_options(app *a)
         fill(r, 40, y - 12, SCREEN_W - 80, 50, (SDL_Color){ 22, 46, 34, 255 });
         draw_text(r, 60, y, 3, ">", COL_GOOD);
     }
-    draw_text(r, 100, y, 3, "BACK", a->options_index == 2 ? COL_TEXT : COL_DIM);
+    draw_text(r, 100, y, 3, "SKIP TO ENDING", a->options_index == 2 ? COL_TEXT : COL_DIM);
+    draw_text(r, 620, y, 3, a->skip_ending ? "ON" : "OFF", COL_GOOD);
+    draw_text(r, 100, y + 34, 1, "START AT THE LAST 4 NOTES OF THE SONG", COL_DIM);
 
-    draw_text(r, 60, SCREEN_H - 72, 1, "BOTPLAY IS FOR WATCHING OR CHECKING A CHART", COL_DIM);
+    y = 590;
+    if (a->options_index == 3) {
+        fill(r, 40, y - 12, SCREEN_W - 80, 50, (SDL_Color){ 22, 46, 34, 255 });
+        draw_text(r, 60, y, 3, ">", COL_GOOD);
+    }
+    draw_text(r, 100, y, 3, "BACK", a->options_index == 3 ? COL_TEXT : COL_DIM);
+
+    draw_text(r, 60, SCREEN_H - 72, 1, "SKIP IS FOR JUMPING STRAIGHT TO THE CLIMAX", COL_DIM);
     draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A CHANGE   B BACK   + QUIT", COL_TEXT);
 
     char footer[120];
@@ -1364,16 +1396,18 @@ int main(int argc, char **argv)
 
         case VIEW_OPTIONS:
             if (pressed(a.pad_now.up, a.pad_prev.up)) {
-                a.options_index = (a.options_index + 2) % 3;
+                a.options_index = (a.options_index + 3) % 4;
             }
             if (pressed(a.pad_now.down, a.pad_prev.down)) {
-                a.options_index = (a.options_index + 1) % 3;
+                a.options_index = (a.options_index + 1) % 4;
             }
             if (pressed(a.pad_now.left, a.pad_prev.left) || pressed(a.pad_now.right, a.pad_prev.right)) {
                 if (a.options_index == 0) {
                     a.scroll_side = !a.scroll_side;
                 } else if (a.options_index == 1) {
                     a.botplay = !a.botplay;
+                } else if (a.options_index == 2) {
+                    a.skip_ending = !a.skip_ending;
                 }
             }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
@@ -1381,6 +1415,8 @@ int main(int argc, char **argv)
                     a.scroll_side = !a.scroll_side;
                 } else if (a.options_index == 1) {
                     a.botplay = !a.botplay;
+                } else if (a.options_index == 2) {
+                    a.skip_ending = !a.skip_ending;
                 } else {
                     a.view = VIEW_TITLE;
                 }
@@ -1485,12 +1521,18 @@ int main(int argc, char **argv)
                         blog("ending: song ended at %.2f", a.song_time);
                     }
                 } else {
-                    double elapsed = now_seconds() - a.song_started;
-                    if (a.audio_loaded && elapsed > 1.5 && audio_position() <= 0.01) {
-                        a.audio_loaded = 0;
-                        blog("audio stalled, falling back to the clock");
+                    if (a.skip_started >= 0.0) {
+                        a.song_time = a.skip_start_time + (now_seconds() - a.skip_started) -
+                                      (level ? level->song_offset : 0.0);
+                    } else {
+                        double elapsed = now_seconds() - a.song_started;
+                        if (a.audio_loaded && elapsed > 1.5 && audio_position() <= 0.01) {
+                            a.audio_loaded = 0;
+                            blog("audio stalled, falling back to the clock");
+                        }
+                        a.song_time = (a.audio_loaded ? audio_position() : elapsed) -
+                                      (level ? level->song_offset : 0.0);
                     }
-                    a.song_time = (a.audio_loaded ? audio_position() : elapsed) - (level ? level->song_offset : 0.0);
                 }
                 if (a.botplay || a.selftest) {
                     auto_play(&a);
