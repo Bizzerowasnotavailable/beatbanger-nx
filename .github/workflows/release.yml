@@ -1,0 +1,65 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    # v0.1.6 was published by hand before this workflow existed; skipping it
+    # keeps the tag push from racing the release that is already live.
+    if: github.event_name == 'workflow_dispatch' || github.ref_name != 'v0.1.6'
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64:latest
+    env:
+      DEVKITPRO: /opt/devkitpro
+      DEVKITARM: /opt/devkitpro/devkitARM
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure build prerequisites
+        run: |
+          # The base image carries the AArch64 toolchain; the SDL2 / EGL /
+          # nouveau portlibs the link step needs may or may not be present.
+          yes | pacman -S --needed --noconfirm \
+            switch-sdl2 switch-mesa switch-libdrm_nouveau || true
+          pacman -Q switch-sdl2
+          if ! command -v python3 >/dev/null 2>&1; then
+            pacman -S --needed --noconfirm python3 || apt-get update && apt-get install -y python3
+          fi
+          python3 --version
+
+      - name: Build NRO
+        run: python3 tools/bbforge.py build
+
+      - name: Checksum
+        run: |
+          cd dist
+          sha256sum beatbanger-nx.nro > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/beatbanger-nx.nro
+            dist/SHA256SUMS
+          generate_release_notes: true
+          draft: false
+          prerelease: true
+          body: |
+            Prebuilt `beatbanger-nx.nro` built from this tag by the devkitPro
+            container in `.github/workflows/release.yml`.
+
+            **Pre-release.** Verified in the Eden Switch emulator, not on
+            hardware yet. The `.nro` contains no game data: it reads your own
+            Beat Banger install from `sdmc:/switch/beatbanger/`. See the README
+            for the three-step install.
