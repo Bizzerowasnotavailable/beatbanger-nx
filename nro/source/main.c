@@ -704,8 +704,8 @@ static void update_play(app *a)
             blog("ending: chart over at %.2f, playing climax video %.2fs clip=%s",
                  a->song_time, video_duration(), a->ending_clip);
         } else {
-            blog("ending: chart over at %.2f, video_open failed for %s, falling back to sprite loop",
-                 a->song_time, a->ending_clip);
+            blog("ending: chart over at %.2f, video_open failed for %s (%s), falling back to sprite loop",
+                 a->song_time, a->ending_clip, video_last_error());
             /* Fallback: keep the last sheet cycling until the results show. */
             double cycle = 0.75;
             int loop = a->sprites.loop_index;

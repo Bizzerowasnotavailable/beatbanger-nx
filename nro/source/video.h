@@ -31,6 +31,10 @@ double video_duration(void);
 /* Whether a clip is currently open. */
 int video_is_open(void);
 
+/* Human-readable reason for the last failed video_open, or NULL when none.
+ * Reset on each video_open call. */
+const char *video_last_error(void);
+
 /* Release the decoder, frames, scaler and texture. */
 void video_close(void);
 

@@ -41,6 +41,7 @@ static double g_frame_pts = 0.0;
 static double g_stream_tb = 0.0;
 static int g_frame_index = 0;   /* frames decoded so far */
 static double g_frame_rate = 0.0; /* frames per second, fallback timing */
+static char g_last_error[256];   /* reason for the last failed video_open */
 
 /* Decode the next frame from the demuxer into g_frame. Returns 1 when a
  * frame is available, 0 at end of stream. Sets g_frame_pts to the frame's
@@ -120,9 +121,11 @@ int video_open(const char *path, SDL_Renderer *renderer)
     g_renderer = renderer;
 
     if (avformat_open_input(&g_fmt_ctx, path, NULL, NULL) != 0) {
+        snprintf(g_last_error, sizeof(g_last_error), "avformat_open_input failed");
         return -1;
     }
     if (avformat_find_stream_info(g_fmt_ctx, NULL) < 0) {
+        snprintf(g_last_error, sizeof(g_last_error), "avformat_find_stream_info failed");
         video_close();
         return -1;
     }
@@ -136,6 +139,7 @@ int video_open(const char *path, SDL_Renderer *renderer)
         }
     }
     if (g_video_stream < 0) {
+        snprintf(g_last_error, sizeof(g_last_error), "no video stream");
         video_close();
         return -1;
     }
@@ -143,21 +147,26 @@ int video_open(const char *path, SDL_Renderer *renderer)
     /* Open the Theora decoder. */
     const AVCodec *codec = avcodec_find_decoder(g_fmt_ctx->streams[g_video_stream]->codecpar->codec_id);
     if (!codec) {
+        snprintf(g_last_error, sizeof(g_last_error), "no decoder for codec id %d",
+                 g_fmt_ctx->streams[g_video_stream]->codecpar->codec_id);
         video_close();
         return -1;
     }
 
     g_codec_ctx = avcodec_alloc_context3(codec);
     if (!g_codec_ctx) {
+        snprintf(g_last_error, sizeof(g_last_error), "avcodec_alloc_context3 failed");
         video_close();
         return -1;
     }
     if (avcodec_parameters_to_context(g_codec_ctx,
                                       g_fmt_ctx->streams[g_video_stream]->codecpar) < 0) {
+        snprintf(g_last_error, sizeof(g_last_error), "avcodec_parameters_to_context failed");
         video_close();
         return -1;
     }
     if (avcodec_open2(g_codec_ctx, codec, NULL) < 0) {
+        snprintf(g_last_error, sizeof(g_last_error), "avcodec_open2 failed");
         video_close();
         return -1;
     }
@@ -177,12 +186,14 @@ int video_open(const char *path, SDL_Renderer *renderer)
     g_frame = av_frame_alloc();
     g_rgb_frame = av_frame_alloc();
     if (!g_frame || !g_rgb_frame) {
+        snprintf(g_last_error, sizeof(g_last_error), "av_frame_alloc failed");
         video_close();
         return -1;
     }
 
     if (av_image_alloc(g_rgb_frame->data, g_rgb_frame->linesize,
                        g_codec_ctx->width, g_codec_ctx->height, AV_PIX_FMT_RGBA, 1) < 0) {
+        snprintf(g_last_error, sizeof(g_last_error), "av_image_alloc failed");
         video_close();
         return -1;
     }
@@ -191,6 +202,7 @@ int video_open(const char *path, SDL_Renderer *renderer)
                                g_codec_ctx->width, g_codec_ctx->height, AV_PIX_FMT_RGBA,
                                SWS_BILINEAR, NULL, NULL, NULL);
     if (!g_sws_ctx) {
+        snprintf(g_last_error, sizeof(g_last_error), "sws_getContext failed");
         video_close();
         return -1;
     }
@@ -203,6 +215,7 @@ int video_open(const char *path, SDL_Renderer *renderer)
     g_have_frame = decode_next_frame();
 
     g_open = 1;
+    g_last_error[0] = '\0';
     return 0;
 }
 
@@ -279,6 +292,11 @@ int video_is_open(void)
     return g_open;
 }
 
+const char *video_last_error(void)
+{
+    return g_last_error;
+}
+
 void video_close(void)
 {
     if (g_texture) {
@@ -317,4 +335,5 @@ void video_close(void)
     g_texture_w = 0;
     g_texture_h = 0;
     g_renderer = NULL;
+    g_last_error[0] = '\0';
 }
