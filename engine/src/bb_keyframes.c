@@ -244,13 +244,24 @@ int bb_keyframes_background_index(const bb_keyframes *kf, double t)
     return index;
 }
 
-int bb_keyframes_frame(const bb_kf_loop *loop, int steps)
+int bb_keyframes_frame(const bb_kf_loop *loop, double elapsed, double span)
 {
-    if (!loop || loop->total < 1 || steps < 0) {
+    if (!loop || loop->total < 1 || !(span > 0.001)) {
         return 0;
     }
-    /* One frame per landed note: nothing moves while notes are being missed. */
-    return steps % loop->total;
+    if (!(elapsed > 0.0)) {
+        return 0;
+    }
+    /* One cycle per note: the frames stretch across the gap to the next note,
+     * and the last frame holds until that note lands and restarts the sheet. */
+    int frame = (int)floor(elapsed / span * (double)loop->total);
+    if (frame >= loop->total) {
+        frame = loop->total - 1;
+    }
+    if (frame < 0) {
+        frame = 0;
+    }
+    return frame;
 }
 
 static float smooth(float u)

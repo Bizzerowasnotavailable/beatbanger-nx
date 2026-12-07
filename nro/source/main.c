@@ -68,7 +68,6 @@ typedef struct {
     int scroll_side; /* bb_scroll_mode for the play view */
     int menu_index;
     double menu_hint_at;
-    int hits; /* notes landed this run: the art animation advances on them */
 
     double song_time;
     double song_started;
@@ -415,7 +414,6 @@ static void start_level(app *a)
     default_palette(&a->chartset);
 
     bb_sprites_unload(&a->sprites);
-    a->hits = 0;
     char level_dir[PATH_MAX_LEN];
     snprintf(level_dir, sizeof(level_dir), "%s/%s", level->root, level->dir);
     int loops = bb_sprites_load(&a->sprites, &a->play_arena, a->renderer, level_dir);
@@ -487,7 +485,21 @@ static void try_hit(app *a, int lane)
         a->last_judgement_at = now_seconds();
         a->hit_lane = chart->notes[best].lane & 3;
         a->hit_at = a->last_judgement_at;
-        a->hits++;
+        /* The sheet runs one full cycle per note, stretched across the gap to
+         * the next one, so nothing plays while notes are being missed. */
+        double hit_time = (double)chart->notes[best].t;
+        double next_time = hit_time + 0.4;
+        if (best + 1 < chart->note_count) {
+            next_time = (double)chart->notes[best + 1].t;
+        }
+        double span = next_time - hit_time;
+        if (span < 0.05) {
+            span = 0.05;
+        }
+        if (span > 2.0) {
+            span = 2.0;
+        }
+        bb_sprites_note_hit(&a->sprites, hit_time, span);
         if (a->frozen) {
             a->frozen = 0;
             a->sprites.frozen = 0;
@@ -535,7 +547,7 @@ static void draw_play(app *a)
     bb_chart *chart = &a->chartset.charts[a->chart_index];
 
     double sprite_time = a->frozen ? a->freeze_time : a->song_time;
-    bb_sprites_draw(&a->sprites, r, sprite_time, a->hits, SCREEN_W, SCREEN_H);
+    bb_sprites_draw(&a->sprites, r, sprite_time, SCREEN_W, SCREEN_H);
     if (strcmp(a->sprite_status, a->sprites.status) != 0) {
         snprintf(a->sprite_status, sizeof(a->sprite_status), "%s", a->sprites.status);
         blog("sheet: %s", a->sprite_status);

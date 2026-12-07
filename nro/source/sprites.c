@@ -41,6 +41,9 @@ void bb_sprites_unload(bb_sprites *sprites)
     sprites->background = NULL;
     sprites->loop_index = -1;
     sprites->background_index = -1;
+    /* No cycle yet: span 0 holds the sheet on its first frame until a note. */
+    sprites->anim_start = 0.0;
+    sprites->anim_span = 0.0;
     sprites->loaded = 0;
 }
 
@@ -91,7 +94,7 @@ static void draw_background(bb_sprites *sprites, SDL_Renderer *renderer, int wid
 }
 
 static void draw_sheet(bb_sprites *sprites, SDL_Renderer *renderer, const bb_kf_loop *loop, double song_time,
-                       int frame_steps, int width, int height)
+                       double anim_elapsed, double anim_span, int width, int height)
 {
     int texture_w = 0;
     int texture_h = 0;
@@ -102,7 +105,7 @@ static void draw_sheet(bb_sprites *sprites, SDL_Renderer *renderer, const bb_kf_
     int rows = sprites->sheet_rows > 0 ? sprites->sheet_rows : 1;
     int total = sprites->sheet_total > 0 ? sprites->sheet_total : cols * rows;
 
-    int frame = bb_keyframes_frame(loop, frame_steps);
+    int frame = bb_keyframes_frame(loop, anim_elapsed, anim_span);
     if (frame >= total) {
         frame = total - 1;
     }
@@ -124,7 +127,13 @@ static void draw_sheet(bb_sprites *sprites, SDL_Renderer *renderer, const bb_kf_
     SDL_RenderCopy(renderer, sprites->sheet, &src, &dst);
 }
 
-void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_time, int hits, int width, int height)
+void bb_sprites_note_hit(bb_sprites *sprites, double start, double span)
+{
+    sprites->anim_start = start;
+    sprites->anim_span = span;
+}
+
+void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_time, int width, int height)
 {
     if (!sprites->loaded) {
         return;
@@ -157,7 +166,6 @@ void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_ti
             sprites->sheet = NULL;
         }
         sprites->loop_index = loop;
-        sprites->loop_start_hits = hits;
         if (loop >= 0) {
             const bb_kf_loop *entry = &kf->loops[loop];
             char path[BB_SPRITE_PATH];
@@ -178,7 +186,8 @@ void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_ti
         }
     }
     if (loop >= 0) {
-        draw_sheet(sprites, renderer, &kf->loops[loop], song_time, hits - sprites->loop_start_hits, width, height);
+        draw_sheet(sprites, renderer, &kf->loops[loop], song_time, song_time - sprites->anim_start, sprites->anim_span,
+                   width, height);
     }
 
     /* A miss drains the picture: the art goes grey until the next hit lands.

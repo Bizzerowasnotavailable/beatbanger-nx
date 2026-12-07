@@ -149,9 +149,10 @@ typedef struct {
 int bb_keyframes_load(bb_arena *arena, const char *path, bb_keyframes *out);
 /* Index of the loop active at `t`, or -1 when the level has none. */
 int bb_keyframes_loop_index(const bb_keyframes *kf, double t);
-/* Frame inside a loop, counted in landed notes: the sheet only moves on when a
- * note is hit, so a miss freezes it and dense charts animate it faster. */
-int bb_keyframes_frame(const bb_kf_loop *loop, int steps);
+/* Frame inside a loop: every landed note restarts the sheet and runs one full
+ * cycle over `span` seconds, the gap to the next note, so nothing moves unless
+ * a note is hit and dense charts animate faster than sparse ones. */
+int bb_keyframes_frame(const bb_kf_loop *loop, double elapsed, double span);
 /* Camera at `t`. Each key's pose is reached at its timestamp after a short
  * move over its `speed`, and held until the next key moves; identity when the
  * level has no keys. */
