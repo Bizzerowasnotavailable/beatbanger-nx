@@ -271,6 +271,10 @@ static int collect_levels(bb_arena *arena, bb_install *out)
         if (pack->d_name[0] == '.') {
             continue;
         }
+        /* Skip the base pack: it holds templates, not playable volumes. */
+        if (strcmp(pack->d_name, "base") == 0) {
+            continue;
+        }
         char pack_path[SCAN_PATH_MAX];
         snprintf(pack_path, sizeof(pack_path), "%s/%s", out->root, pack->d_name);
         DIR *levels = opendir(pack_path);

@@ -27,7 +27,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "4.8"
+#define BB_VERSION   "4.9"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
