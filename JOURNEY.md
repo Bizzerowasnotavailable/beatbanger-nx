@@ -3,6 +3,26 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 5.3: global ranks, retail volume order
+
+* **Rank is global now**: the select screen used to read `RANK` off the level
+  title and fill the capsule by the level's position in the volume. It now uses
+  the game's own (S)EXP ladder, taken from the Version 50 patch notes:
+  `VIRGIN 0`, `NEWBIE 100`, `AMATEUR 200`, `ROOKIE 300`, `PROFESSIONAL 500`,
+  `PORNSTAR 1000`, `THE GOAT 3000`, `BEAT BANGER 9999`.
+* **Awarding**: a cleared chart gives 50 / 100 / 150 EXP by difficulty
+  (Virgin / Normal / Expert), a failed or abandoned run costs 10, and the run is
+  only counted once. The capsule fills between the current and the next rank.
+* **Persistence**: EXP is written to `sdmc:/switch/beatbanger-nx.progress` and
+  loaded at boot, so the rank survives a reboot and is the same on every level.
+* **Volume order**: `compute_volumes` now groups levels by pack name instead of
+  tracking contiguous runs with a pointer to a block-scoped buffer, then sorts
+  the groups Volume 1, Volume 2, Extras. The tab labels read `VOL.1`, `VOL.2`
+  and `EXTRAS`.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.3`.
+
+---
+
 ## 2026-12-07 — 5.2: retail level select, song splash, climax audio fix
 
 * **Level select**: `draw_menu` is now the carousel from the reference shot

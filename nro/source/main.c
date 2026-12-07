@@ -28,7 +28,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "5.2"
+#define BB_VERSION   "5.3"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -93,6 +93,7 @@ typedef struct {
     int ending_video; /* climax .ogv is playing instead of the sprite loop */
     char ending_clip[PATH_MAX_LEN]; /* path to the climax clip, if any */
     int cursor;
+    int result_counted; /* the run's EXP has already been awarded */
     int last_judgement;
     double last_judgement_at;
     int audio_loaded;
@@ -150,6 +151,67 @@ static void blog(const char *fmt, ...)
 void bb_scan_trace(const char *message)
 {
     blog("scan: %s", message);
+}
+
+/* ---------------------------------------------------- rank and (S)EXP
+ *
+ * One global level, exactly like the retail game: clearing a song awards
+ * 50 / 100 / 150 EXP by difficulty, failing or giving up costs 10, and the
+ * title follows the published rank ladder. Progress lives on the SD card so
+ * it survives a reboot. */
+
+static const char *const RANK_NAMES[] = {
+    "VIRGIN", "NEWBIE", "AMATEUR", "ROOKIE", "PROFESSIONAL", "PORNSTAR", "THE GOAT", "BEAT BANGER",
+};
+static const int RANK_EXP[] = { 0, 100, 200, 300, 500, 1000, 3000, 9999 };
+#define RANK_COUNT ((int)(sizeof(RANK_NAMES) / sizeof(RANK_NAMES[0])))
+
+static int g_exp;
+static const char *g_progress_path = "sdmc:/switch/beatbanger-nx.progress";
+
+static void progress_load(void)
+{
+    FILE *handle = fopen(g_progress_path, "rb");
+    if (!handle) {
+        return;
+    }
+    int value = 0;
+    if (fscanf(handle, "%d", &value) == 1 && value > 0) {
+        g_exp = value;
+    }
+    fclose(handle);
+    blog("progress: exp=%d rank=%s", g_exp, RANK_NAMES[0]);
+}
+
+static void progress_save(void)
+{
+    FILE *handle = fopen(g_progress_path, "wb");
+    if (!handle) {
+        return;
+    }
+    fprintf(handle, "%d\n", g_exp);
+    fclose(handle);
+}
+
+static void progress_award(int amount)
+{
+    g_exp += amount;
+    if (g_exp < 0) {
+        g_exp = 0;
+    }
+    blog("exp %+d -> %d", amount, g_exp);
+    progress_save();
+}
+
+static int rank_index(void)
+{
+    int index = 0;
+    for (int i = 1; i < RANK_COUNT; i++) {
+        if (g_exp >= RANK_EXP[i]) {
+            index = i;
+        }
+    }
+    return index;
 }
 
 static void log_open(void)
@@ -432,7 +494,10 @@ static void compute_volumes(app *a)
         return;
     }
 
-    /* First pass: collect contiguous packs in scan order. */
+    /* Group levels by the pack directory in their path (bb_vol_1, bb_vol_2,
+     * bb_extras), skipping the base pack, then sort the groups into the retail
+     * order: Volume 1, Volume 2, Extras. Grouping by name instead of by run
+     * keeps the tabs right whatever order the scan returns packs in. */
     typedef struct {
         char pack[48];
         int start;
@@ -441,51 +506,43 @@ static void compute_volumes(app *a)
     Vol vols[8];
     int nvol = 0;
 
-    int start = 0;
-    char current_pack[48] = "";
-    int have_pack = 0;
-    for (int i = 0; i <= a->install.level_count; i++) {
-        const char *pack = NULL;
-        if (i < a->install.level_count) {
-            const char *slash = strchr(a->install.levels[i].dir, '/');
-            if (slash) {
-                size_t len = (size_t)(slash - a->install.levels[i].dir);
-                if (len < 47) {
-                    char tmp[48];
-                    memcpy(tmp, a->install.levels[i].dir, len);
-                    tmp[len] = '\0';
-                    pack = tmp;
-                }
-            }
+    for (int i = 0; i < a->install.level_count; i++) {
+        const char *dir = a->install.levels[i].dir;
+        const char *slash = strchr(dir, '/');
+        if (!slash || slash == dir) {
+            continue;
+        }
+        size_t len = (size_t)(slash - dir);
+        if (len >= sizeof(vols[0].pack)) {
+            continue;
+        }
+        char pack[48];
+        memcpy(pack, dir, len);
+        pack[len] = '\0';
+        if (strcmp(pack, "base") == 0) {
+            continue;
         }
 
-        int changed = 0;
-        if (i == a->install.level_count) {
-            changed = 1;
-        } else if (!pack) {
-            changed = 1;
-        } else if (!have_pack || strcmp(pack, current_pack) != 0) {
-            changed = 1;
-        }
-
-        if (changed) {
-            if (have_pack && nvol < 8 && strcmp(current_pack, "base") != 0) {
-                snprintf(vols[nvol].pack, sizeof(vols[nvol].pack), "%s", current_pack);
-                vols[nvol].start = start;
-                vols[nvol].count = i - start;
-                nvol++;
-            }
-            start = i;
-            if (pack) {
-                snprintf(current_pack, sizeof(current_pack), "%s", pack);
-                have_pack = 1;
-            } else {
-                have_pack = 0;
+        int found = -1;
+        for (int v = 0; v < nvol; v++) {
+            if (strcmp(vols[v].pack, pack) == 0) {
+                found = v;
+                break;
             }
         }
+        if (found < 0) {
+            if (nvol >= 8) {
+                continue;
+            }
+            snprintf(vols[nvol].pack, sizeof(vols[nvol].pack), "%s", pack);
+            vols[nvol].start = i;
+            vols[nvol].count = 0;
+            found = nvol++;
+        }
+        vols[found].count++;
     }
 
-    /* Sort volumes: vol1, vol2, extra. */
+    /* Retail order: vol1, vol2, extras. */
     for (int i = 0; i < nvol - 1; i++) {
         for (int j = i + 1; j < nvol; j++) {
             if (volume_sort_index(vols[j].pack) < volume_sort_index(vols[i].pack)) {
@@ -512,6 +569,20 @@ static const char *volume_header(const char *pack)
     }
     if (strcmp(pack, "bb_vol_2") == 0) {
         return "VOLUME 2";
+    }
+    if (strcmp(pack, "bb_extras") == 0) {
+        return "EXTRAS";
+    }
+    return pack;
+}
+
+static const char *volume_tab(const char *pack)
+{
+    if (strcmp(pack, "bb_vol_1") == 0) {
+        return "VOL.1";
+    }
+    if (strcmp(pack, "bb_vol_2") == 0) {
+        return "VOL.2";
     }
     if (strcmp(pack, "bb_extras") == 0) {
         return "EXTRAS";
@@ -651,6 +722,7 @@ static void start_level(app *a)
 
     a->audio_loaded = 0;
     a->paused = 0;
+    a->result_counted = 0;
     if (level->song && level->song[0]) {
         double load_started = now_seconds();
         if (audio_load(level->song) == 0) {
@@ -827,11 +899,21 @@ static void auto_play(app *a)
     }
 }
 
+/* End of a run: award (S)EXP once, then show the results. */
+static void finish_run(app *a)
+{
+    if (!a->result_counted) {
+        a->result_counted = 1;
+        progress_award(a->state.failed ? -10 : 50 + 50 * a->chart_index);
+    }
+    audio_stop();
+    a->view = VIEW_RESULTS;
+}
+
 static void update_play(app *a)
 {
     if (a->song_time >= a->end_time || a->state.failed) {
-        audio_stop();
-        a->view = VIEW_RESULTS;
+        finish_run(a);
         return;
     }
     bb_chart *chart = &a->chartset.charts[a->chart_index];
@@ -912,7 +994,7 @@ static void draw_play(app *a)
         if (video_set_time(video_time) != 0) {
             blog("ending: video ended at t=%.2f, going to results", video_time);
             video_audio_stop();
-            a->view = VIEW_RESULTS;
+            finish_run(a);
             return;
         }
         video_audio_decode_to(video_time);
@@ -982,6 +1064,12 @@ static void pause_subtitle(app *a, char *out, size_t size)
  * level song once it has been decoded. */
 static void abandon_run(app *a, view_t target)
 {
+    /* Giving up a run costs EXP, the same as failing it. RESTART keeps the
+     * run open (target VIEW_PLAY), so it is not penalised. */
+    if (target != VIEW_PLAY && !a->result_counted) {
+        a->result_counted = 1;
+        progress_award(-10);
+    }
     a->paused = 0;
     a->unpausing = 0;
     a->frozen = 0;
@@ -1222,36 +1310,6 @@ static void draw_lock(SDL_Renderer *r, int cx, int cy, SDL_Color color)
     fill(r, cx - 4, cy + 6, 8, 10, (SDL_Color){ 18, 18, 22, 255 });
 }
 
-/* First two words of the level title: "Virgin Newbie" -> VIRGIN / NEWBIE. */
-static void rank_words(const bb_level *level, char *rank, size_t rank_size, char *next, size_t next_size)
-{
-    rank[0] = '\0';
-    next[0] = '\0';
-    if (!level || !level->title) {
-        return;
-    }
-    const char *cursor = level->title;
-    while (*cursor == ' ') {
-        cursor++;
-    }
-    size_t len = 0;
-    while (*cursor && *cursor != ' ' && len + 1 < rank_size) {
-        rank[len++] = *cursor++;
-    }
-    rank[len] = '\0';
-    while (*cursor == ' ') {
-        cursor++;
-    }
-    len = 0;
-    while (*cursor && *cursor != ' ' && len + 1 < next_size) {
-        next[len++] = *cursor++;
-    }
-    next[len] = '\0';
-    if (!next[0]) {
-        snprintf(next, next_size, "MAX");
-    }
-}
-
 static void draw_menu(app *a)
 {
     SDL_Renderer *r = a->renderer;
@@ -1275,8 +1333,6 @@ static void draw_menu(app *a)
     if (a->level_index >= vol_end) {
         a->level_index = vol_end - 1;
     }
-    int count = vol_end - vol_start;
-    int position = a->level_index - vol_start;
     const bb_level *level = &a->install.levels[a->level_index];
     const char *pack = a->volume_names[a->volume_index];
 
@@ -1300,16 +1356,17 @@ static void draw_menu(app *a)
         }
     }
     char tab[32];
-    snprintf(tab, sizeof(tab), "VOL.%d", a->volume_index + 1);
+    snprintf(tab, sizeof(tab), "%s", volume_tab(pack));
     draw_text(r, rail_x0 + step * a->volume_index, 112, 1, tab, (SDL_Color){ 205, 205, 215, 255 });
 
-    /* Rank, top right, with the capsule under it. */
-    char rank[48], next_rank[48];
-    rank_words(level, rank, sizeof(rank), next_rank, sizeof(next_rank));
+    /* Rank from the global (S)EXP, top right, with the capsule under it. */
+    int rank = rank_index();
+    const char *rank_name = RANK_NAMES[rank];
+    const char *next_name = rank + 1 < RANK_COUNT ? RANK_NAMES[rank + 1] : "MAX";
     int right = SCREEN_W - 58;
-    int value_w = text_width(rank, 2);
+    int value_w = text_width(rank_name, 2);
     draw_text(r, right - value_w - text_width("RANK: ", 2), 52, 2, "RANK:", COL_ORANGE);
-    draw_text(r, right - value_w, 52, 2, rank, COL_TEXT);
+    draw_text(r, right - value_w, 52, 2, rank_name, COL_TEXT);
 
     int bar_w = 244, bar_h = 16, bar_y = 96;
     int bar_x = right - bar_w;
@@ -1317,7 +1374,18 @@ static void draw_menu(app *a)
     fill(r, bar_x, bar_y, bar_w, bar_h, track);
     fill_disc(r, bar_x, bar_y + bar_h / 2, bar_h / 2, track);
     fill_disc(r, bar_x + bar_w, bar_y + bar_h / 2, bar_h / 2, track);
-    int filled = bar_w * (position + 1) / count;
+    float rank_progress = 1.0f;
+    if (rank + 1 < RANK_COUNT) {
+        int span = RANK_EXP[rank + 1] - RANK_EXP[rank];
+        rank_progress = span > 0 ? (float)(g_exp - RANK_EXP[rank]) / (float)span : 1.0f;
+    }
+    if (rank_progress < 0.0f) {
+        rank_progress = 0.0f;
+    }
+    if (rank_progress > 1.0f) {
+        rank_progress = 1.0f;
+    }
+    int filled = (int)((float)bar_w * rank_progress);
     if (filled > bar_h) {
         fill(r, bar_x, bar_y, filled, bar_h, COL_TEXT);
         fill_disc(r, bar_x, bar_y + bar_h / 2, bar_h / 2, COL_TEXT);
@@ -1325,7 +1393,7 @@ static void draw_menu(app *a)
     }
 
     char next_line[80];
-    snprintf(next_line, sizeof(next_line), "NEXT RANK: %s", next_rank);
+    snprintf(next_line, sizeof(next_line), "NEXT RANK: %s", next_name);
     draw_text(r, right - text_width(next_line, 1), 120, 1, next_line, COL_TEXT);
 
     /* Carousel: the selected level big in the middle, the next cards in dark
@@ -1687,6 +1755,7 @@ int main(int argc, char **argv)
     a.hit_lane = -1;
 
     log_open();
+    progress_load();
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0) {
         blog("SDL_Init failed: %s", SDL_GetError());
         return 1;
