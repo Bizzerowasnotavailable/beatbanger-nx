@@ -8,6 +8,46 @@ the user's own copy. Nothing copyrighted goes into this repository.
 
 ---
 
+## 2026-12-07 — 0.1.9 released; title, difficulty and miss feedback
+
+### Release plumbing
+
+`v0.1.9` is the first tag the workflow actually published. Two failures had to
+be fixed, both in the first CI step:
+
+1. `pacman: not found` — the devkitA64 image is Debian based and keeps
+   devkitPro's packages in its own pacman under `/opt/devkitpro/pacman`.
+2. `dkp-pacman -Syyu` then failed with **403** from `pkg.devkitpro.org`, so a
+   hard database sync cannot be relied on in CI at all. The step now asserts
+   the archives the link needs (`libSDL2`, `libSDL2_image`, `libpng16`,
+   `libjpeg`, `libwebp`, `libEGL`, `libglapi`, `libdrm_nouveau`, plus
+   `libnx/switch_rules`) and only falls back to `dkp-pacman` when one is absent.
+   The image ships them, so the build never touches the network for packages.
+
+Published asset re-downloaded and checked:
+
+```
+feb241e4d9bddb541ee026e4d27c56b11457009b3648cca99fbd61eac0d42d5e  beatbanger-nx.nro
+beatbanger-nx.nro: OK
+```
+
+### Front end
+
+* **Title screen** on boot (`PRESS A`), then the level list, which now shows the
+  pack's `thumb.png`.
+* **Difficulty screen**: the level's `chart_names` are listed and picked with the
+  D-pad; A plays, B goes back. Chart cycling in the list is gone.
+* **Play lanes on B and A** for the first two columns, D-pad down/right for the
+  remaining two; keyboard keeps arrows plus Z/X/D/C.
+* **Miss feedback**: a missed note flashes its lane red and shows `MISS` in red
+  instead of vanishing silently.
+* **Results** screen adds an S/A/B/C/D/F grade next to the stats.
+
+Not yet visually checked: the layout above is code plus a clean build, so the
+screen positions and the last two lane buttons still need a play test.
+
+---
+
 ## 2026-12-07 — 0.1.9: animation and camera run at the level's tempo
 
 Reported from a play test on `cathy_e1`: the sprite moved at about one frame

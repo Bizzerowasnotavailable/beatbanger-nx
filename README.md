@@ -75,7 +75,7 @@ progress, and what is explicitly out of scope.
 | 4 | Scoped discovery and first data boot with 12 levels | done |
 | 5 | OGG playback on the chart clock, hit SFX | done |
 | 6 | Sprite and background rendering from your data | in progress |
-| 7 | Grading screen parity, pause, difficulty handling | not started |
+| 7 | Grading screen parity, pause, difficulty handling | in progress |
 | 8 | Real hardware boot test | not started |
 | 9 | 720p / 60 fps on stock clocks, measured | not started |
 | 10 | Release build: icon, metadata, zip | not started |
