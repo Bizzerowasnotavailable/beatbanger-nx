@@ -28,7 +28,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "5.6"
+#define BB_VERSION   "5.7"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -1465,26 +1465,31 @@ static void draw_menu(app *a)
     snprintf(next_line, sizeof(next_line), "NEXT RANK: %s", next_name);
     draw_text(r, right - text_width(next_line, 1), 120, 1, next_line, COL_TEXT);
 
-    /* Carousel: the selected level big in the middle, the next cards in dark
-     * rings to the right, locked when the level still has no song. */
-    int centre_x = SCREEN_W / 2, centre_y = 326, radius = 116;
-    for (int offset = 2; offset >= 1; offset--) {
-        int index = a->level_index + offset;
-        if (index >= vol_end) {
+    /* Carousel: the selected level in the middle with the previous and next
+     * levels either side, all breathing gently in time with each other. */
+    float beat = (float)now_seconds() * 3.2f;
+    int centre_x = SCREEN_W / 2, centre_y = 326;
+    int radius = 116 + (int)(sinf(beat) * 4.0f);
+
+    for (int side = -1; side <= 1; side += 2) {
+        int index = a->level_index + side;
+        if (index < vol_start || index >= vol_end) {
             continue;
         }
-        int cx = centre_x + offset * 320;
+        int cx = centre_x + side * 320;
+        int small = 92 + (int)(sinf(beat + side * 0.9f) * 3.0f);
         const bb_level *other = &a->install.levels[index];
-        fill_disc(r, cx, centre_y + 20, 92, (SDL_Color){ 26, 26, 32, 255 });
-        draw_disc_ring(r, cx, centre_y + 20, 92, 4, (SDL_Color){ 60, 60, 70, 255 });
+        fill_disc(r, cx, centre_y + 20, small, (SDL_Color){ 26, 26, 32, 255 });
+        draw_disc_ring(r, cx, centre_y + 20, small, 4, (SDL_Color){ 60, 60, 70, 255 });
         if (other->coming_soon) {
             draw_lock(r, cx, centre_y + 16, (SDL_Color){ 120, 120, 132, 255 });
             draw_text_centered(r, cx, centre_y + 66, 1, "LOCKED", (SDL_Color){ 120, 120, 132, 255 });
         } else {
             SDL_Texture *art = portrait_for(a, index);
             if (art) {
+                int inner = small - 8;
                 SDL_SetTextureColorMod(art, 96, 96, 106);
-                SDL_Rect dst = { cx - 84, centre_y + 20 - 84, 168, 168 };
+                SDL_Rect dst = { cx - inner, centre_y + 20 - inner, inner * 2, inner * 2 };
                 SDL_RenderCopy(r, art, NULL, &dst);
                 SDL_SetTextureColorMod(art, 255, 255, 255);
             }

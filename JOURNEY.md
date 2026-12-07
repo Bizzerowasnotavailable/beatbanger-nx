@@ -3,6 +3,20 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 5.7: both carousel neighbours, pulsing portraits
+
+* **Previous and next**: the level select now draws one card on each side of the
+  selected portrait instead of two on the right. Both keep the dimmed art and
+  `LOCKED` state, and they are clipped naturally when a volume has fewer
+  levels on that side.
+* **Pulse**: the selected portrait breathes by ±4 px and each neighbour by
+  ±3 px, driven by a shared wall-clock sine with a phase offset per side, so
+  the three circles move together without being in lockstep. Unaffected: the
+  title, rank bar and volume rail.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.7`.
+
+---
+
 ## 2026-12-07 — 5.6: difficulty works on first visit, real pre-song splash
 
 * **Difficulty, first visit**: the screen read `a->chartset`, which is not
