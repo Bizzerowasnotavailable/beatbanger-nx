@@ -9,8 +9,11 @@ sd/
 /staging/
 
 # --- Build output -----------------------------------------------------------
-/build/
+build/
+/dist/
 *.o
+*.lst
+*.map
 *.elf
 *.nro
 *.nso

@@ -17,13 +17,15 @@ Beat Banger is a Godot 4 rhythm game. Instead of emulating or embedding the Godo
 engine, this project reimplements the parts of the game that matter as a native
 Nintendo Switch application:
 
-* reads the chart, level and song metadata from **your** copy of the game
-* plays the original OGG music and sound effects
-* runs a native 4-lane rhythm loop with judgement, combo, score and grading
+* reads charts, level metadata and song references from **your** copy
+* verifies the staged data byte for byte (SHA-256 manifest) before booting
+* runs a native 4-lane rhythm loop with judgement, combo, score and health
 * boots as a homebrew `.nro` from the SD card, at 720p, on stock clocks
 
-It is not a 1:1 clone of the original renderer. See [JOURNEY.md](JOURNEY.md) for
-what works, what is in progress, and what is explicitly out of scope.
+Status: pre-alpha. The engine, staging tooling and build path work; audio
+playback and the original sprite presentation are next. It is not a 1:1 clone
+of the original renderer. See [JOURNEY.md](JOURNEY.md) for what works, what is
+in progress, and what is explicitly out of scope.
 
 ## Legal
 
@@ -42,7 +44,7 @@ what works, what is in progress, and what is explicitly out of scope.
 * A Nintendo Switch with homebrew support (Atmosphère)
 * Your own Beat Banger installation (`beatbanger.exe` and the `data/` folder)
 * For building: [devkitPro](https://devkitpro.org/) with `devkitA64`, `libnx`
-  and the Switch portlibs (SDL2), plus Python 3.9+ for the staging tool
+  and the Switch portlibs (SDL2), plus Python 3.10+ for the staging tool
 
 ## Building
 
@@ -51,8 +53,10 @@ only) drives `make` from devkitPro. There are no PowerShell or shell scripts.
 
 ```sh
 python tools/bbforge.py doctor                       # check the toolchain
+python tools/bbforge.py detect                       # list levels in your copy
 python tools/bbforge.py stage  --game "path/to/Beat Banger" --out sd
-python tools/bbforge.py build                        # produces beatbanger-nx.nro
+python tools/bbforge.py verify --root sd
+python tools/bbforge.py build                        # dist/beatbanger-nx.nro
 ```
 
 Copy `beatbanger-nx.nro` and the staged `switch/beatbanger/` folder to your SD
@@ -64,8 +68,6 @@ card, then launch it from the homebrew menu.
 tools/     cross-platform Python staging / verification / build driver
 engine/    portable C99 game core (no platform code, no graphics dependency)
 nro/       libnx + SDL2 Switch entry point
-host/      desktop harness used to verify the engine without hardware
-docs/      format notes and architecture
 ```
 
 ## Credits

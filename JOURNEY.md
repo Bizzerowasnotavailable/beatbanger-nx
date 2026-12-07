@@ -1,0 +1,141 @@
+# Journey
+
+Progress report for Beat Banger NX. Updated as the port advances; newest entry
+on top.
+
+Target: **720p, stock clocks, homebrew `.nro`**, original game data loaded from
+the user's own copy. Nothing copyrighted goes into this repository.
+
+---
+
+## 2026-12-07 — 0.1.0: repository, tooling, engine skeleton, first NRO
+
+### What landed
+
+| Piece | State |
+| --- | --- |
+| GitHub repository | live, first commit is `brother.jpg` on the README |
+| `tools/bbforge.py` | working: `doctor`, `detect`, `charts`, `stage`, `verify`, `build` |
+| `engine/` | portable C99 core: config parser, chart loader, judgement/scoring, SHA-256, manifest, 5x7 font |
+| `nro/` | libnx + SDL2 entry point: boot check, level menu, 4-lane play loop, results |
+| Build path | `bbforge build` produces `dist/beatbanger-nx.nro` (6.4 MiB) on Windows |
+
+### Verified
+
+Commands actually run on 2026-12-07, with real output:
+
+```
+$ python tools/bbforge.py doctor
+devkitPro: C:\devkitPro        make/elf2nro/SDL2/libnx: ok
+game     : ...\Beat Banger [Build 26528234]\Beat Banger
+engine   : Godot Engine v4.7.2.stable.official
+levels   : 12
+
+$ python tools/bbforge.py stage --out sd --levels cathy_e1 --clean
+levels  : 1
+files   : 16
+size    : 7.3 MiB
+
+$ python tools/bbforge.py verify --root sd
+files   : 16
+OK - staged data matches the manifest
+
+$ python tools/bbforge.py build
+linking beatbanger-nx.elf
+built ... beatbanger-nx.nro
+artifact: dist/beatbanger-nx.nro (6.4 MiB)
+```
+
+Not verified: the `.nro` has **never been executed**. There is no Switch and no
+emulator in this workspace, so the boot screen, menu, play loop and rendering
+are compile-tested only. Hardware test is the next gate.
+
+### What Beat Banger actually is (from the shipped files)
+
+* Godot **4.7.2.stable.official**, Windows x86_64, exported with GodotSteam.
+* `beatbanger.exe` is 774 MB; the pack is appended to the executable
+  (the file ends with `GDPC` and a u64 pack size, Godot's embedded-PCK layout).
+* The same content is also present **unpacked** in `data/`: 1,402 loose files,
+  446 PNG, 782 OGG, 11 OGV, 133 `.cfg`.
+* Levels live in `data/<pack>/<level>/` with `config/{meta,settings,asset,
+  notes,keyframes}.cfg`, `audio/`, `images/`, optional `cutscene/`.
+
+### Level inventory (parsed from the real data)
+
+| id | title | charts | notes | last note |
+| --- | --- | --- | --- | --- |
+| base_level | Base | 1 | 81 | 89 s |
+| makayla | After Class | 3 | 996 | 120 s |
+| cathy_e1 | Virgin Newbie | 3 | 937 | 152 s |
+| claire_e1 | The Boss | 3 | 823 | 127 s |
+| dawna_e1 | Secret Weapon | 3 | 809 | 120 s |
+| gale_e1 | I Can Do It Better. | 3 | 916 | 148 s |
+| zoe_e1 | She Doesnt Like You | 3 | 972 | 135 s |
+| cathy_e2 | In The Dorms | 3 | 1046 | 123 s |
+| claire_e2 | Lets Bang | 1 | 164 | 163 s |
+| dawna_e2 | A Night to Remember | 1 | 214 | 180 s |
+| gale_e2 | Breaking and Entering | 1 | 208 | 177 s |
+| zoe_e2 | In The Closet | 3 | 1048 | 123 s |
+
+8,214 notes total. Three episode-2 levels have no song file yet (unreleased).
+
+### Format notes (implemented in both Python and C)
+
+Four note-schema variants exist in the shipped data, all handled:
+
+1. `charts: [{name, icon, rating, speed, notes: [{timestamp, input_type,
+   note_modifier, hold_end_timestamp, trigger_voice}]}]` — seconds.
+2. `chart: [[beat, lane, kind], ...]` — beats.
+3. `chart: [{timestamp, input_type, loop_speed, note_modifier}, ...]` — beats.
+4. Same as 3 but with `hold_end_timestamp`.
+
+Config dialect: object literals with unquoted/numeric keys, `;` comments
+(including inside arrays), trailing commas, `Color(...)` calls, `[section]`
+headers followed by `key = value`. A tolerant recursive-descent parser handles
+it; the same parser reads the staged `manifest.json`.
+
+Chart timing: modern timestamps are seconds; legacy rows are beats at the
+level's `bpm` (126 for "Virgin Newbie", 128/130 elsewhere). `song_offset`
+delays the chart (10.0 s on episode 2, 1.9 s on cathy e1).
+
+### Decisions
+
+* **No Godot runtime port.** Godot 4.7 on the Switch needs a Vulkan driver
+  that does not exist for homebrew. Porting the engine is a multi-month
+  project with no path to stock clocks. Reimplementing the data-driven parts
+  natively is the only route that can ship.
+* **Native reimplementation, original assets.** This is the static
+  recompilation model: new native code, your own data files. The NRO refuses
+  to boot unless every staged file matches the SHA-256 manifest produced from
+  your installation.
+* **C99, not Rust, for this milestone.** No Rust toolchain is installed on the
+  build machine and the Switch target needs nightly `build-std` plus libnx
+  glue. C99 with devkitA64 builds today and is a drop-in replacement for a
+  later Rust core; the engine is already platform-free so a rewrite stays
+  contained.
+* **Python stdlib for the front end.** No PowerShell, no bash scripts. One
+  file drives staging, verification and `make` on Windows, Linux and macOS.
+
+### Next
+
+1. Hardware boot test (or Eden) of the scaffold NRO.
+2. OGG playback (vendored `stb_vorbis`) driven by the chart clock, plus hit
+   SFX.
+3. Background/sprite rendering from `keyframes.cfg` and the level PNGs.
+4. Grading screen parity, difficulty/speed handling, pause.
+5. Optional: Rust core behind the same `bb.h` ABI once a toolchain is present.
+
+### Known gaps
+
+* No audio yet. Songs are staged and present on the card but not decoded.
+* Play screen draws a clean lane highway, not the original sprite animation.
+* Cutscenes, mods, and Steam/Discord integration are out of scope.
+* Scoring weights are ours, not measured from the original binary.
+* `data/` packs are used as the content source; embedded-PCK extraction is
+  detected but not implemented as a fallback source yet.
+
+### Legal posture
+
+The repository contains no game assets, no keys, no virtual environments and
+no build outputs. `bbforge` only copies from an installation the user already
+owns, and `.gitignore` refuses the game folder, `*.pck` and staging output.
