@@ -25,6 +25,9 @@ typedef struct {
     int frozen; /* a miss is showing: grey the art out */
     double anim_start; /* when the current note's cycle began */
     double anim_span;  /* how long that cycle lasts: the gap to the next note */
+    int end_loop;      /* chart is over: cycle the sheet without notes */
+    double end_start;  /* clock value when the ending loop began */
+    double end_cycle;  /* seconds for one full sheet cycle while ending */
     char status[192]; /* last sheet change, for the boot log */
 } bb_sprites;
 
@@ -38,5 +41,9 @@ void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_ti
 /* Starts a full sheet cycle at `start` that lasts `span` seconds: called for
  * every landed note, so the art only moves when the player hits. */
 void bb_sprites_note_hit(bb_sprites *sprites, double start, double span);
+/* The chart is over: keep the current sheet cycling at a natural rate until
+ * the play view closes, even when the last note was missed and nothing is
+ * left to unfreeze the art. */
+void bb_sprites_end_start(bb_sprites *sprites, double start, double cycle);
 
 #endif /* BB_SPRITES_H */

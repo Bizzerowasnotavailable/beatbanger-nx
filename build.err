@@ -1,0 +1,33 @@
+C:/Users/Charlie/Documents/beatbanger-nx/nro/source/main.c: In function 'try_manifest':
+C:/Users/Charlie/Documents/beatbanger-nx/nro/source/main.c:308:43: warning: '%s' directive output may be truncated writing up to 2303 bytes into a region of size 768 [-Wformat-truncation=]
+  308 |         snprintf(prefix, sizeof(prefix), "%s", candidates[i]);
+      |                                           ^~
+C:/Users/Charlie/Documents/beatbanger-nx/nro/source/main.c:308:9: note: 'snprintf' output between 1 and 2304 bytes into a destination of size 768
+  308 |         snprintf(prefix, sizeof(prefix), "%s", candidates[i]);
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+C:/Users/Charlie/Documents/beatbanger-nx/nro/source/main.c: In function 'scan_install.constprop.isra':
+C:/Users/Charlie/Documents/beatbanger-nx/nro/source/main.c:358:18: warning: '%s' directive output may be truncated writing up to 1023 bytes into a region of size 796 [-Wformat-truncation=]
+  358 |                  "NO BEAT BANGER DATA FOUND\n\n"
+      |                  ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+C:/Users/Charlie/Documents/beatbanger-nx/nro/source/main.c:364:29: note: format string is defined here
+  364 |                  "CHECKED:\n%s",
+      |                             ^~
+C:/Users/Charlie/Documents/beatbanger-nx/nro/source/main.c:357:9: note: 'snprintf' output between 229 and 1252 bytes into a destination of size 1024
+  357 |         snprintf(a->error, sizeof(a->error),
+      |         ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  358 |                  "NO BEAT BANGER DATA FOUND\n\n"
+      |                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  359 |                  "PUT YOUR OWN 'Beat Banger' FOLDER\nOR JUST ITS data FOLDER IN:\n"
+      |                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  360 |                  "  sdmc:/switch/beatbanger/\n\n"
+      |                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  361 |                  "ACCEPTED SHAPES:\n"
+      |                  ~~~~~~~~~~~~~~~~~~~~
+  362 |                  "  beatbanger/data/<pack>/<level>/config/notes.cfg\n"
+      |                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  363 |                  "  beatbanger/Beat Banger/data/...\n\n"
+      |                  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+  364 |                  "CHECKED:\n%s",
+      |                  ~~~~~~~~~~~~~~~
+  365 |                  a->install.tried);
+      |                  ~~~~~~~~~~~~~~~~~

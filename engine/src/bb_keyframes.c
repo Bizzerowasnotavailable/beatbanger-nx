@@ -48,6 +48,19 @@ static void sort_background(bb_kf_background *items, int count)
     }
 }
 
+static void sort_video(bb_kf_video *items, int count)
+{
+    for (int i = 1; i < count; i++) {
+        bb_kf_video key = items[i];
+        int j = i - 1;
+        while (j >= 0 && items[j].timestamp > key.timestamp) {
+            items[j + 1] = items[j];
+            j--;
+        }
+        items[j + 1] = key;
+    }
+}
+
 /* Vector2(x, y) arrives as a call object; plain [x, y] is accepted too. */
 static int read_vec2(const bb_value *value, float *x, float *y)
 {
@@ -215,6 +228,31 @@ int bb_keyframes_load(bb_arena *arena, const char *path, bb_keyframes *out)
     }
     sort_background(out->background, out->background_count);
 
+    /* The video track is not decoded here, but its timestamps and names are
+     * needed by the front end to know how long the post-chart ending runs. */
+    const bb_value *video = bb_obj_get(data, "video");
+    count = bb_arr_len(video);
+    for (size_t i = 0; i < count && out->video_count < BB_KF_VIDEO; i++) {
+        const bb_value *item = bb_arr_at(video, i);
+        if (!item) {
+            continue;
+        }
+        bb_kf_video clip;
+        memset(&clip, 0, sizeof(clip));
+        if (item->type == BB_V_OBJ) {
+            clip.timestamp = bb_vnum(bb_obj_get(item, "timestamp"), 0.0);
+            clip.file = bb_vstr(bb_obj_get(item, "path"), NULL);
+        } else if (item->type == BB_V_ARR) {
+            clip.timestamp = bb_vnum(bb_arr_at(item, 0), 0.0);
+            clip.file = bb_vstr(bb_arr_at(item, 1), NULL);
+        }
+        if (!clip.file) {
+            continue;
+        }
+        out->video[out->video_count++] = clip;
+    }
+    sort_video(out->video, out->video_count);
+
     return out->loop_count;
 }
 
@@ -236,6 +274,19 @@ int bb_keyframes_background_index(const bb_keyframes *kf, double t)
     int index = -1;
     for (int i = 0; i < kf->background_count; i++) {
         if (kf->background[i].timestamp <= t) {
+            index = i;
+        } else {
+            break;
+        }
+    }
+    return index;
+}
+
+int bb_keyframes_video_index(const bb_keyframes *kf, double t)
+{
+    int index = -1;
+    for (int i = 0; i < kf->video_count; i++) {
+        if (kf->video[i].timestamp <= t) {
             index = i;
         } else {
             break;

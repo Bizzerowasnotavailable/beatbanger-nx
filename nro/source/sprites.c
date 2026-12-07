@@ -2,6 +2,7 @@
 #include "sprites.h"
 
 #include <SDL2/SDL_image.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -44,6 +45,9 @@ void bb_sprites_unload(bb_sprites *sprites)
     /* No cycle yet: span 0 holds the sheet on its first frame until a note. */
     sprites->anim_start = 0.0;
     sprites->anim_span = 0.0;
+    sprites->end_loop = 0;
+    sprites->end_start = 0.0;
+    sprites->end_cycle = 0.0;
     sprites->loaded = 0;
 }
 
@@ -94,7 +98,7 @@ static void draw_background(bb_sprites *sprites, SDL_Renderer *renderer, int wid
 }
 
 static void draw_sheet(bb_sprites *sprites, SDL_Renderer *renderer, const bb_kf_loop *loop, double song_time,
-                       double anim_elapsed, double anim_span, int width, int height)
+                       double anim_elapsed, double anim_span, int wrap, int width, int height)
 {
     int texture_w = 0;
     int texture_h = 0;
@@ -105,9 +109,21 @@ static void draw_sheet(bb_sprites *sprites, SDL_Renderer *renderer, const bb_kf_
     int rows = sprites->sheet_rows > 0 ? sprites->sheet_rows : 1;
     int total = sprites->sheet_total > 0 ? sprites->sheet_total : cols * rows;
 
-    int frame = bb_keyframes_frame(loop, anim_elapsed, anim_span);
+    int frame;
+    if (wrap && anim_span > 0.001 && loop && loop->total > 0) {
+        /* The chart is over: run the sheet as a normal loop instead of the
+         * once-per-note cycle, so the ending keeps moving on its own. */
+        double cycles = anim_elapsed / anim_span;
+        double fraction = cycles - floor(cycles);
+        frame = (int)(fraction * (double)loop->total);
+    } else {
+        frame = bb_keyframes_frame(loop, anim_elapsed, anim_span);
+    }
     if (frame >= total) {
         frame = total - 1;
+    }
+    if (frame < 0) {
+        frame = 0;
     }
     int col = frame % cols;
     int row = frame / cols;
@@ -131,6 +147,14 @@ void bb_sprites_note_hit(bb_sprites *sprites, double start, double span)
 {
     sprites->anim_start = start;
     sprites->anim_span = span;
+    sprites->end_loop = 0;
+}
+
+void bb_sprites_end_start(bb_sprites *sprites, double start, double cycle)
+{
+    sprites->end_loop = 1;
+    sprites->end_start = start;
+    sprites->end_cycle = cycle > 0.05 ? cycle : 0.75;
 }
 
 void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_time, int width, int height)
@@ -186,8 +210,9 @@ void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_ti
         }
     }
     if (loop >= 0) {
-        draw_sheet(sprites, renderer, &kf->loops[loop], song_time, song_time - sprites->anim_start, sprites->anim_span,
-                   width, height);
+        double elapsed = song_time - (sprites->end_loop ? sprites->end_start : sprites->anim_start);
+        double span = sprites->end_loop ? sprites->end_cycle : sprites->anim_span;
+        draw_sheet(sprites, renderer, &kf->loops[loop], song_time, elapsed, span, sprites->end_loop, width, height);
     }
 
     /* A miss drains the picture: the art goes grey until the next hit lands.

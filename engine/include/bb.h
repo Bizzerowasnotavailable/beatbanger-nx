@@ -114,6 +114,7 @@ double bb_chart_duration(const bb_chart *chart);
 #define BB_KF_LOOPS 32
 #define BB_KF_CAMERA 64
 #define BB_KF_BACKGROUND 16
+#define BB_KF_VIDEO 8
 
 typedef struct {
     double timestamp;
@@ -137,12 +138,19 @@ typedef struct {
 } bb_kf_background;
 
 typedef struct {
+    double timestamp;
+    const char *file;
+} bb_kf_video;
+
+typedef struct {
     bb_kf_loop loops[BB_KF_LOOPS];
     int loop_count;
     bb_kf_camera camera[BB_KF_CAMERA];
     int camera_count;
     bb_kf_background background[BB_KF_BACKGROUND];
     int background_count;
+    bb_kf_video video[BB_KF_VIDEO];
+    int video_count;
 } bb_keyframes;
 
 /* Returns the number of loops read, or -1 when the file is missing. */
@@ -159,6 +167,8 @@ int bb_keyframes_frame(const bb_kf_loop *loop, double elapsed, double span);
 void bb_keyframes_camera_at(const bb_keyframes *kf, double t, float *x, float *y, float *scale_x, float *scale_y);
 /* Index of the background layer active at `t`, or -1. */
 int bb_keyframes_background_index(const bb_keyframes *kf, double t);
+/* Index of the video active at `t`, or -1. */
+int bb_keyframes_video_index(const bb_keyframes *kf, double t);
 
 /* -------------------------------------------------------------------------
  * gameplay

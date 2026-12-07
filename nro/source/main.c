@@ -18,6 +18,7 @@
 
 #include "bb.h"
 #include "audio.h"
+#include "media.h"
 #include "playview.h"
 #include "sprites.h"
 
@@ -25,16 +26,18 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "0.3.0"
+#define BB_VERSION   "0.3.1"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
+#define ENDING_FPS   8.0
+#define ENDING_MIN   2.0
 #define PATH_MAX_LEN 768
 
 typedef enum { VIEW_ERROR = 0, VIEW_MENU, VIEW_PLAY, VIEW_RESULTS, VIEW_TITLE, VIEW_DIFFICULTY, VIEW_OPTIONS } view_t;
 
 typedef struct {
     int up, down, left, right, a, b, plus, x, y;
-    int lane[4]; /* play lanes: B, A, D-pad down, D-pad right */
+    int lane[4]; /* play lanes: B, A, Y, X (the glyphs on the receptors) */
 } pad_state;
 
 typedef struct {
@@ -66,12 +69,16 @@ typedef struct {
     int frozen; /* miss state: the loop stops, the art greys, the song muffles */
     double freeze_time;
     int scroll_side; /* bb_scroll_mode for the play view */
+    int botplay;     /* OPTIONS: the game scores every note itself */
     int menu_index;
     int options_index;
 
     double song_time;
     double song_started;
     double end_time;
+    int ending; /* chart is over: let the last sheet finish on its own */
+    double ending_at;
+    double ending_song;
     int cursor;
     int last_judgement;
     double last_judgement_at;
@@ -510,6 +517,9 @@ static void start_level(app *a)
 
     a->frozen = 0;
     a->sprites.frozen = 0;
+    a->ending = 0;
+    a->ending_at = 0.0;
+    a->ending_song = 0.0;
     audio_set_muffled(0);
     bb_state_init(&a->state, chart->note_count);
     a->cursor = 0;
@@ -517,9 +527,87 @@ static void start_level(app *a)
     a->last_judgement_at = -10.0;
     a->song_started = now_seconds();
     a->song_time = -level->song_offset;
-    a->end_time = bb_chart_duration(chart) + 2.0;
-    blog("start level=%s chart=%s notes=%d dur=%.1f", level->id, chart->name, chart->note_count, a->end_time);
+
+    /* The chart's last note hands over to a short climax clip. There is no
+     * Theora decoder in this build, but the container still reports its
+     * length, so the last sprite loop can keep moving for the same time
+     * instead of holding the last frame while the results wait. */
+    double chart_end = bb_chart_duration(chart);
+    double tail = 0.0;
+    int video = bb_keyframes_video_index(&a->sprites.keyframes, chart_end + 0.01);
+    if (video < 0 && a->sprites.keyframes.video_count > 0) {
+        int last = a->sprites.keyframes.video_count - 1;
+        if (a->sprites.keyframes.video[last].timestamp <= chart_end + 2.0) {
+            video = last;
+        }
+    }
+    if (video >= 0) {
+        char clip_path[PATH_MAX_LEN];
+        const char *clip = a->sprites.keyframes.video[video].file;
+        size_t dir_len = strlen(level_dir);
+        size_t clip_len = strlen(clip);
+        if (dir_len + 7 + clip_len >= sizeof(clip_path)) {
+            clip_len = sizeof(clip_path) - dir_len - 8;
+        }
+        if (dir_len + 7 < sizeof(clip_path)) {
+            memcpy(clip_path, level_dir, dir_len);
+            memcpy(clip_path + dir_len, "/video/", 7);
+            memcpy(clip_path + dir_len + 7, clip, clip_len);
+            clip_path[dir_len + 7 + clip_len] = '\0';
+            tail = media_ogg_duration(clip_path);
+            blog("ending clip: %s %.2fs", clip, tail);
+        }
+    }
+    if (tail < ENDING_MIN) {
+        if (a->audio_loaded && audio_length() > 0.0) {
+            double song_end = audio_length() - level->song_offset;
+            tail = song_end > chart_end ? song_end - chart_end + 0.2 : ENDING_MIN;
+        } else {
+            tail = ENDING_MIN;
+        }
+    }
+    a->end_time = chart_end + tail;
+    blog("start level=%s chart=%s notes=%d chart_end=%.1f dur=%.1f", level->id, chart->name, chart->note_count,
+         chart_end, a->end_time);
     a->view = VIEW_PLAY;
+}
+
+static void score_note(app *a, int index, double delta)
+{
+    bb_chart *chart = &a->chartset.charts[a->chart_index];
+    if (!chart->notes || index < 0 || index >= chart->note_count || a->judged[index]) {
+        return;
+    }
+    int judgement = bb_state_judge(&a->state, delta);
+    if (judgement < 0) {
+        return;
+    }
+    a->judged[index] = 1;
+    a->last_judgement = judgement;
+    a->last_judgement_at = now_seconds();
+    a->hit_lane = chart->notes[index].lane & 3;
+    a->hit_at = a->last_judgement_at;
+    /* The sheet runs one full cycle per note, stretched across the gap to
+     * the next one, so nothing plays while notes are being missed. */
+    double hit_time = (double)chart->notes[index].t;
+    double next_time = hit_time + 0.4;
+    if (index + 1 < chart->note_count) {
+        next_time = (double)chart->notes[index + 1].t;
+    }
+    double span = next_time - hit_time;
+    if (span < 0.05) {
+        span = 0.05;
+    }
+    if (span > 2.0) {
+        span = 2.0;
+    }
+    bb_sprites_note_hit(&a->sprites, hit_time, span);
+    if (a->frozen) {
+        a->frozen = 0;
+        a->sprites.frozen = 0;
+        audio_set_muffled(0);
+    }
+    audio_hit();
 }
 
 static void try_hit(app *a, int lane)
@@ -544,37 +632,24 @@ static void try_hit(app *a, int lane)
             best = i;
         }
     }
-    if (best < 0) {
-        return;
+    if (best >= 0) {
+        score_note(a, best, a->song_time - (double)chart->notes[best].t);
     }
-    a->judged[best] = 1;
-    int judgement = bb_state_judge(&a->state, a->song_time - (double)chart->notes[best].t);
-    if (judgement >= 0) {
-        a->last_judgement = judgement;
-        a->last_judgement_at = now_seconds();
-        a->hit_lane = chart->notes[best].lane & 3;
-        a->hit_at = a->last_judgement_at;
-        /* The sheet runs one full cycle per note, stretched across the gap to
-         * the next one, so nothing plays while notes are being missed. */
-        double hit_time = (double)chart->notes[best].t;
-        double next_time = hit_time + 0.4;
-        if (best + 1 < chart->note_count) {
-            next_time = (double)chart->notes[best + 1].t;
+}
+
+/* BOTPLAY and the file-gated self test share this: score the chart's next
+ * notes directly instead of searching for the nearest one, so a skipped
+ * frame cannot make the two closest notes steal each other's hit. */
+static void auto_play(app *a)
+{
+    bb_chart *chart = &a->chartset.charts[a->chart_index];
+    while (a->cursor < chart->note_count &&
+           (double)chart->notes[a->cursor].t <= a->song_time + 0.02) {
+        if (!a->judged[a->cursor]) {
+            /* Always perfect: BOTPLAY must not lose notes to a frame hitch. */
+            score_note(a, a->cursor, 0.0);
         }
-        double span = next_time - hit_time;
-        if (span < 0.05) {
-            span = 0.05;
-        }
-        if (span > 2.0) {
-            span = 2.0;
-        }
-        bb_sprites_note_hit(&a->sprites, hit_time, span);
-        if (a->frozen) {
-            a->frozen = 0;
-            a->sprites.frozen = 0;
-            audio_set_muffled(0);
-        }
-        audio_hit();
+        a->cursor++;
     }
 }
 
@@ -605,6 +680,30 @@ static void update_play(app *a)
         a->sprites.frozen = 1;
         audio_set_muffled(1);
         a->cursor++;
+    }
+
+    if (!a->ending && chart->note_count > 0 && a->cursor >= chart->note_count) {
+        /* The chart is done. A missed final note used to leave the picture
+         * frozen forever because there was no next note to unfreeze it. Let
+         * the sheet run on its own until the ending clip's time is up. */
+        a->ending = 1;
+        a->ending_at = now_seconds();
+        a->ending_song = a->song_time;
+        if (a->frozen) {
+            a->frozen = 0;
+            a->sprites.frozen = 0;
+            audio_set_muffled(0);
+        }
+        double cycle = 0.75;
+        int loop = a->sprites.loop_index;
+        if (loop >= 0 && loop < a->sprites.keyframes.loop_count) {
+            int total = a->sprites.keyframes.loops[loop].total;
+            if (total > 0) {
+                cycle = (double)total / ENDING_FPS;
+            }
+        }
+        bb_sprites_end_start(&a->sprites, a->song_time, cycle);
+        blog("ending: chart over at %.2f, auto loop %.2fs", a->song_time, cycle);
     }
 }
 
@@ -639,6 +738,11 @@ static void draw_play(app *a)
     view.miss_age = now_seconds() - a->miss_at;
     bb_playview_draw(r, &view, SCREEN_W, SCREEN_H);
 
+    if (a->ending) {
+        draw_text_centered(r, SCREEN_W / 2, 22, 1, "ENDING", COL_DIM);
+    } else if (a->botplay) {
+        draw_text_centered(r, SCREEN_W / 2, 22, 1, "BOTPLAY", COL_DIM);
+    }
     if (a->song_time < 0.0) {
         char ready[32];
         snprintf(ready, sizeof(ready), "READY %.1f", -a->song_time);
@@ -851,7 +955,7 @@ typedef struct {
 
 static const menu_row MENU_ITEMS[] = {
     { "PLAY", 1 },   { "OPTIONS", 1 },   { "MODS", 0 },   { "SHOP", 0 },
-    { "EXTRAS", 0 }, { "ACHIEVEMENTS", 0 }, { "QUIT", 0 },
+    { "EXTRAS", 0 }, { "ACHIEVEMENTS", 0 }, { "QUIT", 1 },
 };
 #define MENU_ITEM_COUNT ((int)(sizeof(MENU_ITEMS) / sizeof(MENU_ITEMS[0])))
 
@@ -952,9 +1056,18 @@ static void draw_options(app *a)
         fill(r, 40, y - 12, SCREEN_W - 80, 50, (SDL_Color){ 22, 46, 34, 255 });
         draw_text(r, 60, y, 3, ">", COL_GOOD);
     }
-    draw_text(r, 100, y, 3, "BACK", a->options_index == 1 ? COL_TEXT : COL_DIM);
+    draw_text(r, 100, y, 3, "BOTPLAY", a->options_index == 1 ? COL_TEXT : COL_DIM);
+    draw_text(r, 620, y, 3, a->botplay ? "ON" : "OFF", COL_GOOD);
+    draw_text(r, 100, y + 34, 1, "THE GAME HITS EVERY NOTE FOR YOU", COL_DIM);
 
-    draw_text(r, 60, SCREEN_H - 72, 1, "THE SCROLL CHOICE USED TO LIVE ON THE DIFFICULTY SCREEN", COL_DIM);
+    y = 470;
+    if (a->options_index == 2) {
+        fill(r, 40, y - 12, SCREEN_W - 80, 50, (SDL_Color){ 22, 46, 34, 255 });
+        draw_text(r, 60, y, 3, ">", COL_GOOD);
+    }
+    draw_text(r, 100, y, 3, "BACK", a->options_index == 2 ? COL_TEXT : COL_DIM);
+
+    draw_text(r, 60, SCREEN_H - 72, 1, "BOTPLAY IS FOR WATCHING OR CHECKING A CHART", COL_DIM);
     draw_text(r, 60, SCREEN_H - 40, 2, "D-PAD SELECT   A CHANGE   B BACK   + QUIT", COL_TEXT);
 
     char footer[120];
@@ -1031,12 +1144,17 @@ static void poll_pad(app *a)
         a->pad_now.y |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_Y);
         a->pad_now.plus |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_START);
 
-        /* Play lanes: the two face buttons the game uses on this layout, then
-         * the two D-pad directions the old build already mapped. */
-        a->pad_now.lane[0] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_B);
-        a->pad_now.lane[1] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_A);
-        a->pad_now.lane[2] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
-        a->pad_now.lane[3] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        /* Play lanes: B, A, Y, X left to right, matching the receptor glyphs.
+         * The D-pad mirrors the physical face-button positions: B down,
+         * A right, Y left, X up. */
+        a->pad_now.lane[0] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_B) |
+                              SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN);
+        a->pad_now.lane[1] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_A) |
+                              SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+        a->pad_now.lane[2] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_Y) |
+                              SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+        a->pad_now.lane[3] |= SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_X) |
+                              SDL_GameControllerGetButton(a->pad, SDL_CONTROLLER_BUTTON_DPAD_UP);
     }
 
     if ((a->pad_now.up | a->pad_now.down | a->pad_now.left | a->pad_now.right | a->pad_now.a | a->pad_now.b |
@@ -1204,6 +1322,8 @@ int main(int argc, char **argv)
                 } else if (a.menu_index == 1) {
                     a.options_index = 0;
                     a.view = VIEW_OPTIONS;
+                } else if (a.menu_index == MENU_ITEM_COUNT - 1) {
+                    running = 0;
                 }
             }
             if (a.view == VIEW_TITLE) {
@@ -1213,19 +1333,23 @@ int main(int argc, char **argv)
 
         case VIEW_OPTIONS:
             if (pressed(a.pad_now.up, a.pad_prev.up)) {
-                a.options_index = 0;
+                a.options_index = (a.options_index + 2) % 3;
             }
             if (pressed(a.pad_now.down, a.pad_prev.down)) {
-                a.options_index = 1;
+                a.options_index = (a.options_index + 1) % 3;
             }
             if (pressed(a.pad_now.left, a.pad_prev.left) || pressed(a.pad_now.right, a.pad_prev.right)) {
                 if (a.options_index == 0) {
                     a.scroll_side = !a.scroll_side;
+                } else if (a.options_index == 1) {
+                    a.botplay = !a.botplay;
                 }
             }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
                 if (a.options_index == 0) {
                     a.scroll_side = !a.scroll_side;
+                } else if (a.options_index == 1) {
+                    a.botplay = !a.botplay;
                 } else {
                     a.view = VIEW_TITLE;
                 }
@@ -1296,7 +1420,11 @@ int main(int argc, char **argv)
                 } else {
                     /* Wall-clock fallback only: the song clock freezes itself
                      * while the device is paused. */
-                    a.song_started += now_seconds() - a.pause_started;
+                    double paused_for = now_seconds() - a.pause_started;
+                    a.song_started += paused_for;
+                    if (a.ending) {
+                        a.ending_at += paused_for;
+                    }
                     audio_resume();
                     blog("resumed at %.2f", a.song_time);
                 }
@@ -1313,7 +1441,19 @@ int main(int argc, char **argv)
                     a.view = VIEW_MENU;
                 }
             } else {
-                {
+                if (a.ending) {
+                    /* The chart is finished, so the clock no longer follows
+                     * the chart audio: it follows wall time while the final
+                     * artwork plays out, and the song is stopped at its own
+                     * end so it cannot loop under the ending. */
+                    a.song_time = a.ending_song + (now_seconds() - a.ending_at);
+                    if (a.audio_loaded && audio_length() > 0.0 &&
+                        audio_position() >= audio_length() - 0.05) {
+                        audio_stop();
+                        a.audio_loaded = 0;
+                        blog("ending: song ended at %.2f", a.song_time);
+                    }
+                } else {
                     double elapsed = now_seconds() - a.song_started;
                     if (a.audio_loaded && elapsed > 1.5 && audio_position() <= 0.01) {
                         a.audio_loaded = 0;
@@ -1321,32 +1461,15 @@ int main(int argc, char **argv)
                     }
                     a.song_time = (a.audio_loaded ? audio_position() : elapsed) - (level ? level->song_offset : 0.0);
                 }
-                if (a.selftest && a.song_time >= 0.0) {
-                    bb_chart *chart = &a.chartset.charts[a.chart_index];
-                    while (a.cursor < chart->note_count && (double)chart->notes[a.cursor].t <= a.song_time) {
-                        int lane = chart->notes[a.cursor].lane & 3;
-                        try_hit(&a, lane);
-                        if (!a.judged[a.cursor]) {
-                            a.judged[a.cursor] = 1;
-                            bb_state_miss(&a.state);
-                            a.last_judgement = BB_JUDGE_MISS;
-                            a.last_judgement_at = now_seconds();
-                            a.miss_lane = lane;
-                            a.miss_at = a.last_judgement_at;
-                            a.frozen = 1;
-                            a.freeze_time = a.song_time;
-                            a.sprites.frozen = 1;
-                            audio_set_muffled(1);
-                        }
-                        a.cursor++;
-                    }
-                    if (a.song_time >= a.selftest_log) {
-                        blog("selftest t=%.1f cursor=%d score=%d combo=%d acc=%.1f", a.song_time, a.cursor,
-                             a.state.score, a.state.combo, bb_state_accuracy(&a.state) * 100.0);
-                        a.selftest_log = a.song_time + 2.0;
-                    }
+                if (a.botplay || a.selftest) {
+                    auto_play(&a);
                 }
-                if (a.song_time >= 0.0) {
+                if (a.selftest && a.song_time >= a.selftest_log) {
+                    blog("selftest t=%.1f cursor=%d score=%d combo=%d acc=%.1f", a.song_time, a.cursor,
+                         a.state.score, a.state.combo, bb_state_accuracy(&a.state) * 100.0);
+                    a.selftest_log = a.song_time + 2.0;
+                }
+                if (!a.botplay && !a.selftest && a.song_time >= -INPUT_WINDOW) {
                     for (int lane = 0; lane < 4; lane++) {
                         if (pressed(a.pad_now.lane[lane], a.pad_prev.lane[lane])) {
                             try_hit(&a, lane);

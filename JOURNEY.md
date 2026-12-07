@@ -3,6 +3,31 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 0.3.1: auto-ending animation and BOTPLAY options
+
+The last note of the chart hands over to a short climax clip. There is no
+Theora decoder in this build, but the container still reports its length, so the
+last sprite loop can keep moving for the same time instead of holding the last
+frame while the results wait.
+
+* The ending phase starts automatically when the chart's last note ends. The
+  sprite sheet continues cycling at a natural rate based on the sheet's frame
+  count, and the song is stopped at its own natural end so it cannot loop under
+  the ending artwork. The ending lasts until `chart_end + tail` seconds where
+  `tail` is the climax clip's Ogg duration (falls back to the song tail or a
+  2-second minimum).
+* A new `BOTPLAY` row was added to OPTIONS. When toggled ON, every note is
+  scored automatically (perfect judgements, no player input required). A `BOTPLAY`
+  indicator appears in the top-center of the screen during play. The BOTPLAY
+  toggle resets each session; it does not persist across boots.
+* Note-first-hit window was extended: the first note now accepts input across
+  the full early window (`song_time >= -INPUT_WINDOW`), so BOTPLAY can start
+  from rest without missing the first note.
+* The ending auto-loop and BOTPLAY were built and verified in Eden: the user
+  completed a full song playtest and confirmed both features work as intended.
+
+**SHA-256:** `cf47ac3d99b3b719beff61c9717abbbf574a6799d88fb38e93131b79acaded65`
+
 Target: **720p, stock clocks, homebrew `.nro`**, original game data loaded from
 the user's own copy. No game data is committed; the one exception is the
 credited home menu icon added in 0.3.0.
