@@ -12,8 +12,8 @@
   <a href="https://github.com/Bizzerowasnotavailable/beatbanger-nx/stargazers">
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
-  <img alt="remake progress" src="https://img.shields.io/badge/remake_progress-6_of_11_milestones-e0a020?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-0.3.1-cat?style=for-the-badge">
+  <img alt="remake progress" src="https://img.shields.io/badge/remake_progress-7_of_13_milestones-e0a020?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-4.2-cat?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="720p on stock clocks" src="https://img.shields.io/badge/720p-stock_clocks-3fb950?style=for-the-badge">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
@@ -22,7 +22,7 @@
 ## Download
 
 [**Latest release**](https://github.com/Bizzerowasnotavailable/beatbanger-nx/releases/latest) —
-`beatbanger-nx.nro` (7.3 MiB) plus `SHA256SUMS`.
+`beatbanger-nx.nro` plus `SHA256SUMS`.
 
 1. Copy `beatbanger-nx.nro` to `sdmc:/switch/beatbanger-nx.nro` on your SD card.
 2. Put **your own** Beat Banger files in `sdmc:/switch/beatbanger/` (shape below).
@@ -78,25 +78,29 @@ miss feedback and results grade work; background layers, post-processing, story
 cutscenes and the remaining menu screens are next. See [JOURNEY.md](JOURNEY.md)
 for what works, what is in progress, and what is explicitly out of scope.
 
-## Progression
+## Roadmap
+
+Progress across 13 milestones:
 
 ```
-████████████░░░░░░░░░░  55%   (6 of 11 milestones)
+██████████████████████░░░░░░  54%   (7 of 13 milestones)
 ```
 
 | # | Milestone | State |
-| --- | --- | --- |
-| 1 | Repository, staging tool, first `.nro` | done |
-| 2 | Portable C99 engine core: config, charts, judgement, scoring | done |
-| 3 | Install discovery and integrity modes (drag and drop, SHA-256 manifest) | done |
-| 4 | Scoped discovery and first data boot with 12 levels | done |
-| 5 | OGG playback on the chart clock, hit SFX | done |
-| 6 | Sprite and background rendering from your data | in progress |
-| 7 | Grading screen parity, pause, difficulty handling | in progress (pause and difficulty done) |
-| 8 | Real hardware boot test | not started |
-| 9 | 720p / 60 fps on stock clocks, measured | not started |
-| 10 | Release build: icon, metadata, zip | in progress (icon and metadata done) |
-| 11 | 0.3 release | done |
+|---|-----------|:-----:|
+| 1 | Repository, staging tool, first `.nro` | ✅ done |
+| 2 | Portable C99 engine core: config, charts, judgement, scoring | ✅ done |
+| 3 | Install discovery and integrity modes (drag and drop, SHA-256 manifest) | ✅ done |
+| 4 | Scoped discovery and first data boot with 12 levels | ✅ done |
+| 5 | OGG playback on the chart clock, hit SFX | ✅ done |
+| 6 | Sprite and background rendering from your data | ✅ done |
+| 7 | Grading screen, difficulty handling | ✅ done |
+| 8 | Pause menu with 3-2-1 resume countdown | ✅ done |
+| 9 | Menu parity: settings, level select, pause (complete) | 🔲 in progress |
+| 10 | Cutscene implementation (`_common/cutscene` menu loop) | 🔲 not started |
+| 11 | Fix climax audio (Vorbis sync with `.ogv` video) | 🔲 not started |
+| 12 | Correct main menu music | 🔲 not started |
+| 13 | Real hardware boot test | 🔲 not started |
 
 Detailed notes, bug lists and boot logs live in [JOURNEY.md](JOURNEY.md).
 
@@ -148,7 +152,7 @@ The boot log is written next to the NRO folder at
 Three integrity modes at boot:
 
 | Mode | When | What you see |
-| --- | --- | --- |
+|------|------|--------------|
 | Verified | a `manifest.json` from `bbforge stage` is present and every hash matches | `VERIFIED - N FILES` |
 | Unverified | plain drag and drop, structure checks pass (configs parse, song starts with `OggS`) | `UNVERIFIED - YOUR FILES` |
 | Failed | nothing usable found | the list of paths that were probed |
