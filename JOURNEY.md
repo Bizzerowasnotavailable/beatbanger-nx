@@ -3,6 +3,41 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-07 — 4.0: .ogv climax video with audio, SKIP TO ENDING, version bump
+
+The ending now plays the level's actual `.ogv` climax clip with synchronized
+audio instead of the sprite-loop approximation, matching the original game.
+
+* **Video**: `nro/source/video.c` demuxes the Ogg container via a memory
+  AVIOContext (sdmc: paths are not resolvable by FFmpeg's own IO layer on the
+  Switch), decodes Theora video frames with libavcodec, converts YUV420P to
+  RGBA with libswscale, and uploads each frame to an SDL streaming texture.
+  Playback is sequential — each frame is decoded exactly once as the chart
+  clock advances, synced to `song_time - ending_song`.
+* **Pixel format fix**: switched from `SDL_PIXELFORMAT_RGBA8888` to
+  `SDL_PIXELFORMAT_ABGR8888`. On little-endian (Switch ARM), RGBA8888 expects
+  bytes in memory as `[A, B, G, R]`, but FFmpeg's `AV_PIX_FMT_RGBA` produces
+  `[R, G, B, A]`. The mismatch caused SDL to read the alpha channel as red,
+  giving the picture a solid red hue. ABGR8888 expects `[R, G, B, A]` on
+  little-endian, which matches FFmpeg output byte-for-byte.
+* **Audio**: the Vorbis audio stream from the `.ogv` is decoded with libavcodec,
+  resampled via `SDL_AudioStream` to 48 kHz stereo S16, and queued to an SDL
+  audio device with `SDL_QueueAudio`. `video_audio_decode_to()` advances audio
+  in lockstep with video time; `video_audio_start()`/`video_audio_stop()`
+  control playback during the ending.
+* **SKIP TO ENDING**: new OPTIONS toggle. When ON, starting a level jumps
+  straight to the last 4 notes of the song — earlier notes are marked judged,
+  the clock starts at the 4th-to-last note's timestamp, and play continues to
+  the climax video. Lets you reach the ending without playing the full song.
+  Resets each session, like BOTPLAY.
+* **Version bump**: `BB_VERSION` and `APP_VERSION` are now `4.0` (was `0.3.1`).
+
+Target: **720p, stock clocks, homebrew `.nro`**, original game data loaded from
+the user's own copy. No game data is committed; the one exception is the
+credited home menu icon added in 0.3.0.
+
+---
+
 ## 2026-12-07 — 0.3.1: .ogv climax video at the ending, plus SKIP TO ENDING option
 
 The sprite-loop ending was replaced with real `.ogv` climax video playback,

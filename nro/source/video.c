@@ -1,9 +1,10 @@
 /* Climax .ogv playback for the ending phase.
  *
  * Uses FFmpeg (libavformat + libavcodec + libswscale), already present in
- * devkitPro's portlibs, to demux Ogg and decode Theora video frames. Each
- * decoded frame is converted YUV420P -> RGBA and uploaded to an SDL
- * streaming texture for full-screen display.
+ * devkitPro's portlibs, to demux Ogg and decode Theora video frames and
+ * Vorbis audio frames. Each decoded video frame is converted YUV420P -> RGBA
+ * and uploaded to an SDL streaming texture for full-screen display. Audio is
+ * decoded and queued to an SDL audio device for playback synced to video.
  *
  * Playback is sequential: frames are decoded in order as video_set_time
  * advances, so no seeking is needed while the clip plays forward.
@@ -20,6 +21,8 @@
 #include <libavutil/imgutils.h>
 #include <libavutil/mathematics.h>
 #include <libswscale/swscale.h>
+
+#include <SDL2/SDL.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -70,6 +73,8 @@ static int64_t video_mem_seek(void *opaque, int64_t offset, int whence)
     mf->pos = new_pos;
     return (int64_t)mf->pos;
 }
+
+/* ------------------------------------------------------------------ video */
 
 static AVFormatContext *g_fmt_ctx = NULL;
 static AVCodecContext *g_codec_ctx = NULL;
@@ -384,9 +389,13 @@ int video_set_time(double t)
     sws_scale(g_sws_ctx, (const uint8_t * const *)g_frame->data, g_frame->linesize, 0,
               g_codec_ctx->height, g_rgb_frame->data, g_rgb_frame->linesize);
 
-    /* Create the streaming texture on first use, then refresh it. */
+    /* Create the streaming texture on first use, then refresh it.
+     * NOTE: SDL_PIXELFORMAT_ABGR8888 on little-endian (Switch ARM) expects
+     * pixels in memory as [R, G, B, A], which matches FFmpeg's AV_PIX_FMT_RGBA
+     * output byte-for-byte. Using SDL_PIXELFORMAT_RGBA8888 instead would
+     * byte-swap channels and give the picture a red hue. */
     if (!g_texture) {
-        g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_RGBA8888,
+        g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888,
                                       SDL_TEXTUREACCESS_STREAMING,
                                       g_texture_w, g_texture_h);
     }
@@ -435,8 +444,245 @@ const char *video_last_error(void)
     return g_last_error;
 }
 
+/* ------------------------------------------------------------------ audio */
+
+static AVCodecContext *g_audio_codec_ctx = NULL;
+static int g_audio_stream = -1;
+static AVFrame *g_audio_frame = NULL;
+static SDL_AudioDeviceID g_audio_device = 0;
+static SDL_AudioStream *g_audio_resampler = NULL;
+static int g_audio_started = 0;
+
+static void video_audio_queue_frame(void)
+{
+    if (!g_audio_frame || g_audio_frame->nb_samples <= 0 || !g_audio_resampler) {
+        return;
+    }
+
+    /* The Vorbis decoder outputs planar FLTP. SDL_AudioStream converts it to
+     * the device format (S16SYS stereo at 48 kHz) and we queue it. */
+    int planar_channels = g_audio_codec_ctx->ch_layout.nb_channels;
+    int planar_rate = g_audio_codec_ctx->sample_rate;
+
+    /* Build a resampler matched to the decoder output on first frame. */
+    if (!g_audio_resampler) {
+        SDL_AudioFormat fmt = AUDIO_S16SYS;
+        Uint8 out_channels = 2;
+        int out_rate = 48000;
+        g_audio_resampler = SDL_NewAudioStream(
+            AUDIO_F32SYS, (Uint8)planar_channels, planar_rate,
+            fmt, out_channels, out_rate);
+        if (!g_audio_resampler) {
+            return;
+        }
+    }
+
+    /* AV_FRAME data for planar formats: data[0] = channel 0 samples, etc.
+     * We need to interleave for SDL. Convert each channel's float samples
+     * into an interleaved S16 buffer, then push through the resampler. */
+    int samples = g_audio_frame->nb_samples;
+    int frame_bytes = samples * planar_channels * (int)sizeof(float);
+    float *interleaved = (float *)alloca(frame_bytes);
+    if (!interleaved) {
+        return;
+    }
+
+    for (int s = 0; s < samples; s++) {
+        for (int c = 0; c < planar_channels; c++) {
+            const float *chan = (const float *)g_audio_frame->data[c];
+            interleaved[s * planar_channels + c] = chan[s];
+        }
+    }
+
+    if (SDL_AudioStreamPut(g_audio_resampler, interleaved, frame_bytes) < 0) {
+        return;
+    }
+    SDL_AudioStreamFlush(g_audio_resampler);
+
+    int available = SDL_AudioStreamAvailable(g_audio_resampler);
+    if (available <= 0) {
+        return;
+    }
+    Uint8 *converted = (Uint8 *)alloca((size_t)available);
+    if (!converted) {
+        return;
+    }
+    int got = SDL_AudioStreamGet(g_audio_resampler, converted, (size_t)available);
+    if (got > 0 && g_audio_device) {
+        SDL_QueueAudio(g_audio_device, converted, (Uint32)got);
+    }
+}
+
+int video_audio_open(void)
+{
+    if (g_audio_device) {
+        return 0;
+    }
+
+    /* Locate the audio stream. */
+    g_audio_stream = -1;
+    for (unsigned i = 0; i < g_fmt_ctx->nb_streams; i++) {
+        if ((int)i == g_video_stream) {
+            continue;
+        }
+        if (g_fmt_ctx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO) {
+            g_audio_stream = (int)i;
+            break;
+        }
+    }
+    if (g_audio_stream < 0) {
+        return -1;
+    }
+
+    /* Open the Vorbis decoder. */
+    const AVCodec *codec = avcodec_find_decoder(g_fmt_ctx->streams[g_audio_stream]->codecpar->codec_id);
+    if (!codec) {
+        return -1;
+    }
+
+    g_audio_codec_ctx = avcodec_alloc_context3(codec);
+    if (!g_audio_codec_ctx) {
+        return -1;
+    }
+    if (avcodec_parameters_to_context(g_audio_codec_ctx,
+                                      g_fmt_ctx->streams[g_audio_stream]->codecpar) < 0) {
+        avcodec_free_context(&g_audio_codec_ctx);
+        g_audio_codec_ctx = NULL;
+        return -1;
+    }
+    if (avcodec_open2(g_audio_codec_ctx, codec, NULL) < 0) {
+        avcodec_free_context(&g_audio_codec_ctx);
+        g_audio_codec_ctx = NULL;
+        return -1;
+    }
+
+    g_audio_frame = av_frame_alloc();
+    if (!g_audio_frame) {
+        avcodec_free_context(&g_audio_codec_ctx);
+        g_audio_codec_ctx = NULL;
+        return -1;
+    }
+
+    /* Init SDL audio subsystem if needed, then open a queueing device. */
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+        return -1;
+    }
+
+    SDL_AudioSpec want;
+    SDL_zero(want);
+    want.freq = 48000;
+    want.format = AUDIO_S16SYS;
+    want.channels = 2;
+    /* NULL callback: we feed audio via SDL_QueueAudio instead. */
+    g_audio_device = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
+    if (!g_audio_device) {
+        av_frame_free(&g_audio_frame);
+        g_audio_frame = NULL;
+        avcodec_free_context(&g_audio_codec_ctx);
+        g_audio_codec_ctx = NULL;
+        return -1;
+    }
+
+    return 0;
+}
+
+void video_audio_decode_to(double t)
+{
+    if (!g_open || g_audio_stream < 0 || !g_audio_codec_ctx) {
+        return;
+    }
+
+    /* The audio stream has its own time base. Decode audio packets whose
+     * presentation time is <= t, queueing the PCM for playback. */
+    double audio_tb = av_q2d(g_fmt_ctx->streams[g_audio_stream]->time_base);
+
+    AVPacket *pkt = av_packet_alloc();
+    if (!pkt) {
+        return;
+    }
+
+    while (1) {
+        /* Drain any buffered audio frame first. */
+        int ret = avcodec_receive_frame(g_audio_codec_ctx, g_audio_frame);
+        if (ret == 0) {
+            double frame_pts = (g_audio_frame->pts == AV_NOPTS_VALUE)
+                ? -1.0
+                : (double)g_audio_frame->pts * audio_tb;
+            if (frame_pts >= 0.0 && frame_pts > t) {
+                /* This frame is past our target time; hold it for later. */
+                av_packet_free(&pkt);
+                return;
+            }
+            video_audio_queue_frame();
+            continue;
+        }
+        if (ret != AVERROR(EAGAIN) && ret != AVERROR_EOF) {
+            break;
+        }
+
+        /* Read more packets. */
+        while (av_read_frame(g_fmt_ctx, pkt) >= 0) {
+            if (pkt->stream_index == g_audio_stream) {
+                if (avcodec_send_packet(g_audio_codec_ctx, pkt) == 0) {
+                    ret = avcodec_receive_frame(g_audio_codec_ctx, g_audio_frame);
+                    if (ret == 0) {
+                        double frame_pts = (g_audio_frame->pts == AV_NOPTS_VALUE)
+                            ? -1.0
+                            : (double)g_audio_frame->pts * audio_tb;
+                        if (frame_pts >= 0.0 && frame_pts > t) {
+                            av_packet_free(&pkt);
+                            return;
+                        }
+                        video_audio_queue_frame();
+                    }
+                }
+            }
+            av_packet_unref(pkt);
+        }
+
+        /* Flush decoder at EOF. */
+        avcodec_send_packet(g_audio_codec_ctx, NULL);
+        ret = avcodec_receive_frame(g_audio_codec_ctx, g_audio_frame);
+        if (ret == 0) {
+            double frame_pts = (g_audio_frame->pts == AV_NOPTS_VALUE)
+                ? -1.0
+                : (double)g_audio_frame->pts * audio_tb;
+            if (frame_pts >= 0.0 && frame_pts > t) {
+                av_packet_free(&pkt);
+                return;
+            }
+            video_audio_queue_frame();
+            continue;
+        }
+        break;
+    }
+
+    av_packet_free(&pkt);
+}
+
+void video_audio_start(void)
+{
+    if (!g_audio_device || g_audio_started) {
+        return;
+    }
+    SDL_PauseAudioDevice(g_audio_device, 0);
+    g_audio_started = 1;
+}
+
+void video_audio_stop(void)
+{
+    if (!g_audio_device) {
+        return;
+    }
+    SDL_PauseAudioDevice(g_audio_device, 1);
+    SDL_ClearQueuedAudio(g_audio_device);
+    g_audio_started = 0;
+}
+
 void video_close(void)
 {
+    video_audio_stop();
+
     if (g_texture) {
         SDL_DestroyTexture(g_texture);
         g_texture = NULL;
@@ -457,12 +703,29 @@ void video_close(void)
         avcodec_free_context(&g_codec_ctx);
         g_codec_ctx = NULL;
     }
+    if (g_audio_frame) {
+        av_frame_free(&g_audio_frame);
+        g_audio_frame = NULL;
+    }
+    if (g_audio_codec_ctx) {
+        avcodec_free_context(&g_audio_codec_ctx);
+        g_audio_codec_ctx = NULL;
+    }
+    if (g_audio_resampler) {
+        SDL_FreeAudioStream(g_audio_resampler);
+        g_audio_resampler = NULL;
+    }
+    if (g_audio_device) {
+        SDL_CloseAudioDevice(g_audio_device);
+        g_audio_device = 0;
+    }
     if (g_fmt_ctx) {
         avformat_close_input(&g_fmt_ctx);
         g_fmt_ctx = NULL;
     }
 
     g_video_stream = -1;
+    g_audio_stream = -1;
     g_duration = 0.0;
     g_open = 0;
     g_have_frame = 0;
@@ -481,4 +744,5 @@ void video_close(void)
     g_file_size = 0;
     memset(&g_mem_file, 0, sizeof(g_mem_file));
     g_avio_ctx = NULL; /* freed by avformat_close_input via g_fmt_ctx->pb */
+    g_audio_started = 0;
 }

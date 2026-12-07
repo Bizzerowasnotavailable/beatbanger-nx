@@ -27,7 +27,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "0.3.1"
+#define BB_VERSION   "4.0"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -726,6 +726,12 @@ static void update_play(app *a)
             a->ending_video = 1;
             blog("ending: chart over at %.2f, playing climax video %.2fs clip=%s",
                  a->song_time, video_duration(), a->ending_clip);
+            if (video_audio_open() == 0) {
+                video_audio_start();
+                blog("ending: climax audio started");
+            } else {
+                blog("ending: climax audio unavailable (no audio stream or device)");
+            }
         } else {
             blog("ending: chart over at %.2f, video_open failed for %s (%s), falling back to sprite loop",
                  a->song_time, a->ending_clip, video_last_error());
@@ -760,9 +766,11 @@ static void draw_play(app *a)
         double video_time = a->song_time - a->ending_song;
         if (video_set_time(video_time) != 0) {
             blog("ending: video ended at t=%.2f, going to results", video_time);
+            video_audio_stop();
             a->view = VIEW_RESULTS;
             return;
         }
+        video_audio_decode_to(video_time);
         video_draw(r, SCREEN_W, SCREEN_H);
         draw_text_centered(r, SCREEN_W / 2, 22, 1, "ENDING", COL_DIM);
         return;
