@@ -3,6 +3,13 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 7.2.2: album boot splash
+
+* **Boot**: the menu-music loader now shows
+  `data/_template/template_album_thumb.png` full-screen with the loading bar.
+  If the file is missing, the old `LOADING MUSIC / MENU LOOP` card is used.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.2.2`. Released.
+
 ## 2026-12-08 — 7.2.1: achievements with botplay
 
 * **Fix**: BOTPLAY runs now run the achievement checks. It is a single-player

@@ -13,7 +13,7 @@
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
   <img alt="status" src="https://img.shields.io/badge/status-stable-3fb950?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-7.2.1-cat?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-7.2.2-cat?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
 </p>

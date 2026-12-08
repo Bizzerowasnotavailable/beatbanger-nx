@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "7.2.1"
+#define BB_VERSION   "7.2.2"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -622,6 +622,41 @@ static void splash(app *a, const char *title, const char *subtitle)
     SDL_RenderPresent(a->renderer);
 }
 
+/* Menu boot splash: the install's album placeholder, not a text card. */
+static void splash_album_thumb(app *a)
+{
+    char path[PATH_MAX_LEN];
+    snprintf(path, sizeof(path), "%s/_template/template_album_thumb.png",
+             a->install.root ? a->install.root : "");
+    SDL_Texture *art = IMG_LoadTexture(a->renderer, path);
+    if (!art) {
+        blog("splash: no album thumb at %s", path);
+        splash(a, "LOADING MUSIC", "MENU LOOP");
+        return;
+    }
+
+    int w = 0, h = 0;
+    SDL_QueryTexture(art, NULL, NULL, &w, &h);
+    SDL_Rect dst = { 0, 0, SCREEN_W, SCREEN_H };
+    if (w > 0 && h > 0) {
+        double scale = (double)SCREEN_W / (double)w;
+        if ((double)SCREEN_H / (double)h < scale) {
+            scale = (double)SCREEN_H / (double)h;
+        }
+        dst.w = (int)(w * scale);
+        dst.h = (int)(h * scale);
+        dst.x = (SCREEN_W - dst.w) / 2;
+        dst.y = (SCREEN_H - dst.h) / 2;
+    }
+
+    fill(a->renderer, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 0, 0, 0, 255 });
+    SDL_RenderCopy(a->renderer, art, NULL, &dst);
+    a->splash_started = now_seconds();
+    draw_loading_bar(a, 40, SCREEN_H - 52, 280, 8);
+    SDL_RenderPresent(a->renderer);
+    SDL_DestroyTexture(art);
+}
+
 /* ------------------------------------------------------------------ state */
 
 static void set_error(app *a, const char *message)
@@ -1200,7 +1235,7 @@ static void load_menu_music(app *a)
         blog("menu music: none");
         return;
     }
-    splash(a, "LOADING MUSIC", "MENU LOOP");
+    splash_album_thumb(a);
     if (audio_menu_load(a->menu_music_path) == 0) {
         a->menu_music_ready = 1;
         blog("menu music: %s len=%.1fs", a->menu_music_path, audio_menu_length());
