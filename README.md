@@ -13,7 +13,7 @@
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
   <img alt="status" src="https://img.shields.io/badge/status-stable-3fb950?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-5.14-cat?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-6.0-cat?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
 </p>
@@ -45,11 +45,11 @@ game rules, menus and rendering are rebuilt natively.
 * OGG playback locked to the chart clock, hit clicks, and a menu loop from the install.
 * Level animation sheets, camera keys and background layers from `keyframes.cfg`.
 * Pre and post photo cutscenes with panels, dialogue and mixed audio.
-* Retail-style victory screen (score, stars, notes/combo/accuracy) and `LEVEL FAILED` game-over screen.
-* Miss taunts, act-transition blinks, pause with 3-2-1 resume, per-level splash.
+* Retail-style victory screen (score, stars, notes/combo/accuracy) with D-pad-selectable CONTINUE and LEVEL SELECT buttons, plus a `LEVEL FAILED` game-over screen.
+* Miss taunts, act-transition blinks, pause with 3-2-1 resume, per-level splash with a bottom-left loading bar.
 * Sequential level unlocks: only the first Cathy is open on a fresh save; clearing a level opens the next.
 * Settings overlay with AUDIO, GAMEPLAY, CONTROLS, DEV and TOYS sections.
-  Volumes apply live; controller bindings and unlocks save immediately.
+  Volumes apply live; controller bindings save immediately; DEV can unlock every level.
 * Global (S)EXP ranks and progress persist on the SD card.
 
 ## Progression
@@ -80,7 +80,7 @@ shell screens and hardware validation, not missing gameplay.
 | 15 | Global (S)EXP ranks | ✅ done |
 | 16 | Settings, rank and unlocks saved to a file | ✅ done |
 | 17 | Sectioned settings overlay (audio/gameplay/controls/dev/toys) | ✅ done |
-| 18 | Sequential level unlocks with DEV shortcuts | ✅ done |
+| 18 | Sequential level unlocks with DEV unlock-all | ✅ done |
 | 19 | Miss taunts and act/climax blink transitions | ✅ done |
 | 20 | Extras hub screen | 🔲 not started |
 | 21 | Shop | 🔲 not started |

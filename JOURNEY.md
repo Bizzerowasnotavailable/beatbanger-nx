@@ -3,6 +3,22 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 6.0: splash, victory and DEV parity
+
+* **Splash**: the grey bottom band and centred `LOADING` text are gone. A
+  small 280x8 loading bar in the bottom-left fills over the 1.2 s splash, with
+  the level title above it. The brief song-decode frame uses the same bar.
+* **Victory**: two bottom buttons, `CONTINUE` and `LEVEL SELECT`. D-pad moves
+  the selection, A confirms; the selected label is white and underlined. B no
+  longer retries from the victory screen. The failure screen keeps A retry and
+  B level list.
+* **Level select**: the selected portrait's white ring thickens from 6 px to
+  9 px on the 110 BPM pulse, then settles back.
+* **DEV**: `UNLOCK LEVEL` and `UNLOCK CHAPTER` are removed. The section is now
+  SKIP TO ENDING, BOTPLAY and UNLOCK ALL only, and UNLOCK ALL opens every
+  level immediately.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `6.0`.
+
 ## 2026-12-08 — 5.14: sequential unlocks and DEV shortcuts
 
 * **Unlocks**: only the first Cathy is open on a fresh save. Clearing a level

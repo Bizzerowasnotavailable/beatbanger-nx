@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "5.14"
+#define BB_VERSION   "6.0"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -128,12 +128,10 @@ typedef struct {
     int bind_lane[4];
     int bind_pause;
 
-    /* Progression: levels before this index are playable (0 is always Cathy).
-     * DEV cursors choose the level/chapter for the unlock shortcuts. */
+    /* Progression: levels before this index are playable (0 is always Cathy). */
     int unlocked_levels;
     int unlock_rank[64]; /* retail position of each level index (Vol1 first) */
-    int dev_unlock_level;
-    int dev_unlock_volume;
+    int results_index;   /* victory buttons: 0 CONTINUE, 1 LEVEL SELECT */
 
     double song_time;
     double song_started;
@@ -434,6 +432,25 @@ static void finish_run(app *a);
 static int start_cutscene(app *a, int post);
 static void finish_cutscene(app *a);
 
+/* Small loading progression bar, bottom-left. It reaches full just as the
+ * splash hands over to the chart and song decode. */
+static void draw_loading_bar(app *a, int x, int y, int w, int h)
+{
+    double progress = (now_seconds() - a->splash_started) / 1.2;
+    if (progress < 0.0) {
+        progress = 0.0;
+    }
+    if (progress > 1.0) {
+        progress = 1.0;
+    }
+    fill(a->renderer, x - 1, y - 1, w + 2, h + 2, (SDL_Color){ 98, 98, 112, 255 });
+    fill(a->renderer, x, y, w, h, (SDL_Color){ 28, 28, 36, 255 });
+    int filled = (int)((double)w * progress);
+    if (filled > 0) {
+        fill(a->renderer, x, y, filled, h, COL_TEXT);
+    }
+}
+
 static void splash_song(app *a, const bb_level *level)
 {
     char path[PATH_MAX_LEN];
@@ -447,8 +464,8 @@ static void splash_song(app *a, const bb_level *level)
     SDL_SetRenderDrawBlendMode(a->renderer, SDL_BLENDMODE_BLEND);
     fill(a->renderer, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 0, 0, 0, 90 });
     SDL_SetRenderDrawBlendMode(a->renderer, SDL_BLENDMODE_NONE);
-    draw_text_centered(a->renderer, SCREEN_W / 2, SCREEN_H - 100, 2, "LOADING", COL_TEXT);
-    draw_text_centered(a->renderer, SCREEN_W / 2, SCREEN_H - 60, 1, level->title, COL_DIM);
+    draw_text(a->renderer, 40, SCREEN_H - 94, 2, level->title, COL_TEXT);
+    draw_loading_bar(a, 40, SCREEN_H - 52, 280, 8);
     SDL_RenderPresent(a->renderer);
     SDL_DestroyTexture(art);
 }
@@ -660,18 +677,6 @@ static int scan_install(app *a, int allow_manifest)
     }
     if (a->unlocked_levels > a->install.level_count) {
         a->unlocked_levels = a->install.level_count;
-    }
-    if (a->dev_unlock_level < 0) {
-        a->dev_unlock_level = 0;
-    }
-    if (a->dev_unlock_level >= a->install.level_count) {
-        a->dev_unlock_level = a->install.level_count - 1;
-    }
-    if (a->dev_unlock_volume < 0) {
-        a->dev_unlock_volume = 0;
-    }
-    if (a->dev_unlock_volume >= a->volume_count) {
-        a->dev_unlock_volume = a->volume_count - 1;
     }
     a->view = VIEW_MENU;
     return 0;
@@ -1118,6 +1123,7 @@ static void finish_run(app *a)
         }
     }
     audio_stop();
+    a->results_index = 0;
     a->view = VIEW_RESULTS;
 }
 
@@ -1539,8 +1545,20 @@ static void draw_victory(app *a, SDL_Renderer *r)
         draw_text(r, box_x + box_w - 16 - text_width(rows[i], 2), y + 11, 2, rows[i], COL_TEXT);
     }
 
-    draw_text_centered(r, SCREEN_W / 2, 626, 2, "A  CONTINUE", COL_TEXT);
-    draw_text_centered(r, SCREEN_W / 2, 660, 1, "B  RETRY LEVEL", COL_DIM);
+    static const char *const buttons[2] = { "CONTINUE", "LEVEL SELECT" };
+    int button_w[2] = { text_width(buttons[0], 4), text_width(buttons[1], 4) };
+    int gap = 110;
+    int buttons_x = (SCREEN_W - (button_w[0] + gap + button_w[1])) / 2;
+    for (int i = 0; i < 2; i++) {
+        int x = i == 0 ? buttons_x : buttons_x + button_w[0] + gap;
+        int selected = i == a->results_index;
+        draw_text(r, x, 640, 4, buttons[i],
+                  selected ? COL_TEXT : (SDL_Color){ 112, 112, 126, 255 });
+        if (selected) {
+            fill(r, x, 682, button_w[i], 2, COL_TEXT);
+        }
+    }
+    draw_text_centered(r, SCREEN_W / 2, 700, 1, "D-PAD SELECT   A CONFIRM", COL_DIM);
 }
 
 /* Retail game-over screen from screens/failed.PNG: black field, wide dark red
@@ -1875,7 +1893,8 @@ static void draw_menu(app *a)
     }
 
     fill_disc(r, centre_x, centre_y, radius, (SDL_Color){ 24, 24, 30, 255 });
-    draw_disc_ring(r, centre_x, centre_y, radius, 6, COL_TEXT);
+    int ring_thickness = 6 + (int)(pulse * 3.0f + 0.5f);
+    draw_disc_ring(r, centre_x, centre_y, radius, ring_thickness, COL_TEXT);
     if (level->coming_soon) {
         draw_lock(r, centre_x, centre_y - 12, COL_ORANGE);
         draw_text_centered(r, centre_x, centre_y + 44, 2, "COMING SOON", COL_ORANGE);
@@ -1968,16 +1987,14 @@ static void draw_splash(app *a)
     fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 0, 0, 0, 255 });
     if (a->splash_art) {
         SDL_RenderCopy(r, a->splash_art, NULL, NULL);
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-        fill(r, 0, SCREEN_H - 130, SCREEN_W, 130, (SDL_Color){ 0, 0, 0, 150 });
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
     }
     const bb_level *level = current_level(a);
-    draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 96, 2, "LOADING", COL_TEXT);
     if (level) {
-        draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 56, 1, level->title, COL_DIM);
+        draw_text(r, 40, SCREEN_H - 94, 2, level->title, COL_TEXT);
     }
-    draw_text_centered(r, SCREEN_W / 2, SCREEN_H - 28, 1, "A START", (SDL_Color){ 110, 110, 122, 255 });
+    draw_loading_bar(a, 40, SCREEN_H - 52, 280, 8);
+    draw_text(r, SCREEN_W - 40 - text_width("A START", 1), SCREEN_H - 40, 1, "A START",
+              (SDL_Color){ 110, 110, 122, 255 });
 }
 
 static void draw_difficulty(app *a)
@@ -2180,7 +2197,7 @@ static int settings_rows(int section)
     case 1:
         return 2;
     case 3:
-        return 5; /* skip ending, botplay, unlock level/chapter/all */
+        return 3; /* skip ending, botplay, unlock all */
     case 2:
         return 5; /* four lanes + pause */
     default:
@@ -2374,26 +2391,11 @@ static void draw_options(app *a)
         }
         draw_text(r, cx, 590, 1, "A STARTS A REBIND. IT SAVES IMMEDIATELY.", dim);
     } else if (a->settings_section == 3) {
-        static const char *const labels[5] = { "SKIP TO ENDING", "BOTPLAY", "UNLOCK LEVEL",
-                                               "UNLOCK CHAPTER", "UNLOCK ALL" };
-        int selected_level = a->dev_unlock_level;
-        if (selected_level < 0) {
-            selected_level = 0;
-        }
-        if (selected_level >= a->install.level_count) {
-            selected_level = a->install.level_count - 1;
-        }
-        int selected_volume = a->dev_unlock_volume;
-        if (selected_volume < 0) {
-            selected_volume = 0;
-        }
-        if (selected_volume >= a->volume_count) {
-            selected_volume = a->volume_count - 1;
-        }
-        for (int i = 0; i < 5; i++) {
-            int y = 292 + i * 58;
+        static const char *const labels[3] = { "SKIP TO ENDING", "BOTPLAY", "UNLOCK ALL" };
+        for (int i = 0; i < 3; i++) {
+            int y = 310 + i * 64;
             if (i == a->settings_row) {
-                fill(r, px + 14, y - 10, pw - 28, 44, (SDL_Color){ 34, 34, 42, 255 });
+                fill(r, px + 14, y - 10, pw - 28, 46, (SDL_Color){ 34, 34, 42, 255 });
             }
             draw_text(r, cx, y, 2, labels[i], i == a->settings_row ? COL_TEXT : dim);
             char text[64];
@@ -2401,15 +2403,6 @@ static void draw_options(app *a)
                 snprintf(text, sizeof(text), "%s", a->skip_ending ? "ON" : "OFF");
             } else if (i == 1) {
                 snprintf(text, sizeof(text), "%s", a->botplay ? "ON" : "OFF");
-            } else if (i == 2) {
-                const bb_level *lv = selected_level >= 0 ? &a->install.levels[selected_level] : NULL;
-                snprintf(text, sizeof(text), "%02d %s",
-                         lv ? a->unlock_rank[selected_level] + 1 : 0,
-                         lv && lv->character ? lv->character : "");
-            } else if (i == 3) {
-                snprintf(text, sizeof(text), "%s", selected_volume >= 0 && a->volume_count > 0
-                                                       ? volume_header(a->volume_names[selected_volume])
-                                                       : "");
             } else {
                 snprintf(text, sizeof(text), "%d LEVELS", a->install.level_count);
             }
@@ -2574,8 +2567,6 @@ int main(int argc, char **argv)
     a.bind_lane[3] = SDL_CONTROLLER_BUTTON_X;
     a.bind_pause = SDL_CONTROLLER_BUTTON_START;
     a.unlocked_levels = 1; /* only the first Cathy is open on a fresh save */
-    a.dev_unlock_level = 0;
-    a.dev_unlock_volume = 0;
 
     log_open();
     settings_load(&a);
@@ -2795,50 +2786,6 @@ int main(int argc, char **argv)
                         if (left || right || confirm) {
                             a.botplay = !a.botplay;
                             changed = 1;
-                        }
-                    } else if (a.settings_row == 2) {
-                        if (left) {
-                            a.dev_unlock_level--;
-                        }
-                        if (right) {
-                            a.dev_unlock_level++;
-                        }
-                        if (a.dev_unlock_level < 0) {
-                            a.dev_unlock_level = 0;
-                        }
-                        if (a.dev_unlock_level >= a.install.level_count) {
-                            a.dev_unlock_level = a.install.level_count - 1;
-                        }
-                        if (confirm) {
-                            int reach = a.unlock_rank[a.dev_unlock_level] + 1;
-                            if (reach > a.unlocked_levels) {
-                                a.unlocked_levels = reach;
-                                changed = 1;
-                                blog("unlock: dev opened through level %d", a.unlocked_levels);
-                            }
-                        }
-                    } else if (a.settings_row == 3) {
-                        if (left) {
-                            a.dev_unlock_volume--;
-                        }
-                        if (right) {
-                            a.dev_unlock_volume++;
-                        }
-                        if (a.dev_unlock_volume < 0) {
-                            a.dev_unlock_volume = 0;
-                        }
-                        if (a.dev_unlock_volume >= a.volume_count) {
-                            a.dev_unlock_volume = a.volume_count - 1;
-                        }
-                        if (confirm && a.volume_count > 0) {
-                            int last = a.volume_start[a.dev_unlock_volume] +
-                                       a.volume_levels[a.dev_unlock_volume] - 1;
-                            int reach = a.unlock_rank[last] + 1;
-                            if (reach > a.unlocked_levels) {
-                                a.unlocked_levels = reach;
-                                changed = 1;
-                                blog("unlock: dev opened chapter %d", a.dev_unlock_volume);
-                            }
                         }
                     } else if (confirm && a.unlocked_levels < a.install.level_count) {
                         a.unlocked_levels = a.install.level_count;
@@ -3135,22 +3082,33 @@ int main(int argc, char **argv)
             if (a.selftest && a.selftest_quit > 0.0 && now_seconds() > a.selftest_quit) {
                 running = 0;
             }
-            if (pressed(a.pad_now.a, a.pad_prev.a)) {
-                if (a.state.failed) {
+            if (a.state.failed) {
+                if (pressed(a.pad_now.a, a.pad_prev.a)) {
                     begin_splash(&a);
-                } else if (!start_cutscene(&a, 1)) {
-                    /* Cutscenes are off or the level has no post script: the
-                     * victory CONTINUE goes straight back to level select. */
+                }
+                if (pressed(a.pad_now.b, a.pad_prev.b)) {
                     resume_menu_music(&a);
                     a.view = VIEW_MENU;
                 }
-            }
-            if (pressed(a.pad_now.b, a.pad_prev.b)) {
-                if (a.state.failed) {
-                    resume_menu_music(&a);
-                    a.view = VIEW_MENU;
-                } else {
-                    begin_splash(&a);
+            } else {
+                /* Victory buttons: D-pad picks, A confirms. */
+                int move = pressed(a.pad_now.left, a.pad_prev.left) ||
+                           pressed(a.pad_now.right, a.pad_prev.right) ||
+                           pressed(a.pad_now.up, a.pad_prev.up) ||
+                           pressed(a.pad_now.down, a.pad_prev.down);
+                if (move) {
+                    a.results_index = 1 - a.results_index;
+                }
+                if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                    if (a.results_index == 1) {
+                        resume_menu_music(&a);
+                        a.view = VIEW_MENU;
+                    } else if (!start_cutscene(&a, 1)) {
+                        /* Cutscenes are off or the level has no post script:
+                         * CONTINUE goes straight back to level select. */
+                        resume_menu_music(&a);
+                        a.view = VIEW_MENU;
+                    }
                 }
             }
             if (a.view == VIEW_RESULTS) {
