@@ -750,6 +750,10 @@ void video_audio_start(void)
         return;
     }
     if (audio_extra_begin() == 0) {
+        /* Queue the whole clip before video playback starts. The old path
+         * decoded only as video advanced; on the Switch that raced the mixer
+         * and left the climax silent. */
+        video_audio_decode_to(video_duration());
         g_audio_started = 1;
     }
 }

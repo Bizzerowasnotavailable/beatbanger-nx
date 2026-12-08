@@ -3,6 +3,18 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 6.1.2: reliable climax audio and chart voice check
+
+* **Climax audio**: standalone `climax` `.ogg` files stay the first choice. For
+  levels without one, the clip's Vorbis track is now decoded and queued in full
+  before the cutscene starts instead of streaming frame by frame, which raced
+  the mixer and left the ending silent.
+* **Chart voice check**: 2,137 notes across the staged charts carry
+  `trigger_voice: true`. Notes do not name a file; the matching lick/suck/moan
+  clips are listed per timestamp in the level's `keyframes.cfg` `voice_bank`.
+  The current front end does not trigger those banks yet.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `6.1.2`.
+
 ## 2026-12-08 — 6.1.1: per-level shutter and climax audio
 
 * **Shutter**: `start_level` now loads `audio/sfx_shutter.ogg` from the level
