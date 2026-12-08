@@ -127,6 +127,15 @@ static struct {
     int active;
 } g_sfx[BB_SFX_COUNT];
 
+/* Per-level voice_bank clips. */
+static struct {
+    short *data;
+    Uint32 frames;
+    Uint32 cursor;
+    int active;
+} g_voice_clips[BB_VOICE_CLIPS];
+static int g_voice_clip_count;
+
 const char *audio_error(void)
 {
     return g_error;
@@ -184,6 +193,19 @@ static void mix(void *userdata, Uint8 *stream, int len)
                 g_sfx[s].cursor++;
             } else {
                 g_sfx[s].active = 0;
+            }
+        }
+        for (int v = 0; v < g_voice_clip_count; v++) {
+            if (!g_voice_clips[v].active) {
+                continue;
+            }
+            if (g_voice_clips[v].cursor < g_voice_clips[v].frames) {
+                int left = g_voice_clips[v].data[g_voice_clips[v].cursor * 2];
+                int right = g_voice_clips[v].data[g_voice_clips[v].cursor * 2 + 1];
+                sample += (left + right) / 2 * voice_gain / 100;
+                g_voice_clips[v].cursor++;
+            } else {
+                g_voice_clips[v].active = 0;
             }
         }
         for (int v = 0; v < VOICES; v++) {
@@ -273,6 +295,11 @@ void audio_unload(void)
         g_sfx[s].cursor = 0;
         g_sfx[s].active = 0;
     }
+    for (int v = 0; v < g_voice_clip_count; v++) {
+        free(g_voice_clips[v].data);
+        memset(&g_voice_clips[v], 0, sizeof(g_voice_clips[v]));
+    }
+    g_voice_clip_count = 0;
     free(g_extra);
     g_extra = NULL;
     g_extra_frames = 0;
@@ -488,6 +515,65 @@ int audio_sfx_load(int id, const char *ogg_path)
     g_sfx[id].active = 0;
     SDL_UnlockAudioDevice(g_device);
     return 0;
+}
+
+int audio_voice_load(const char *ogg_path)
+{
+    if (!ogg_path || !ogg_path[0] || g_voice_clip_count >= BB_VOICE_CLIPS) {
+        return -1;
+    }
+    if (audio_init() != 0) {
+        return -1;
+    }
+    Uint32 frames = 0;
+    short *data = decode_track(ogg_path, &frames);
+    if (!data) {
+        return -1;
+    }
+    int slot = g_voice_clip_count++;
+    SDL_LockAudioDevice(g_device);
+    g_voice_clips[slot].data = data;
+    g_voice_clips[slot].frames = frames;
+    g_voice_clips[slot].cursor = 0;
+    g_voice_clips[slot].active = 0;
+    SDL_UnlockAudioDevice(g_device);
+    return slot;
+}
+
+void audio_voice_play(int slot)
+{
+    if (!g_ready || slot < 0 || slot >= g_voice_clip_count || !g_voice_clips[slot].data) {
+        return;
+    }
+    SDL_LockAudioDevice(g_device);
+    int playing = 0;
+    for (int v = 0; v < g_voice_clip_count; v++) {
+        if (g_voice_clips[v].active) {
+            playing++;
+        }
+    }
+    if (g_voice_clips[slot].active || playing >= 4) {
+        SDL_UnlockAudioDevice(g_device);
+        return;
+    }
+    g_voice_clips[slot].cursor = 0;
+    g_voice_clips[slot].active = 1;
+    SDL_UnlockAudioDevice(g_device);
+    SDL_PauseAudioDevice(g_device, 0);
+}
+
+void audio_voice_unload_all(void)
+{
+    if (!g_ready) {
+        return;
+    }
+    SDL_LockAudioDevice(g_device);
+    for (int v = 0; v < g_voice_clip_count; v++) {
+        free(g_voice_clips[v].data);
+        memset(&g_voice_clips[v], 0, sizeof(g_voice_clips[v]));
+    }
+    g_voice_clip_count = 0;
+    SDL_UnlockAudioDevice(g_device);
 }
 
 void audio_sfx_play(int id)

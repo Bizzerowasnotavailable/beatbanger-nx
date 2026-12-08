@@ -5,6 +5,8 @@
 #ifndef BB_AUDIO_H
 #define BB_AUDIO_H
 
+#define BB_VOICE_CLIPS 128
+
 enum {
     AUDIO_VOL_MASTER = 0,
     AUDIO_VOL_MUSIC,
@@ -27,6 +29,10 @@ enum {
 int audio_init(void);
 int audio_sfx_load(int id, const char *ogg_path);
 void audio_sfx_play(int id);
+/* Level voice banks: load returns a slot, play starts it once. */
+int audio_voice_load(const char *ogg_path);
+void audio_voice_play(int slot);
+void audio_voice_unload_all(void);
 void audio_set_volume(int channel, int percent);
 int audio_volume(int channel);
 int audio_load(const char *ogg_path);

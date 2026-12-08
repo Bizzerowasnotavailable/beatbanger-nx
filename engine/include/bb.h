@@ -78,6 +78,7 @@ typedef struct {
     float hold_end; /* seconds, 0 when the note is a tap */
     uint8_t lane;
     uint8_t kind;
+    uint8_t trigger_voice; /* chart asks for a voice_bank clip on this hit */
 } bb_note;
 
 typedef struct {
@@ -115,6 +116,8 @@ double bb_chart_duration(const bb_chart *chart);
 #define BB_KF_CAMERA 64
 #define BB_KF_BACKGROUND 16
 #define BB_KF_VIDEO 8
+#define BB_KF_VOICE_BANKS 16
+#define BB_KF_VOICE_PATHS 16
 
 typedef struct {
     double timestamp;
@@ -143,6 +146,12 @@ typedef struct {
 } bb_kf_video;
 
 typedef struct {
+    double timestamp;
+    const char *paths[BB_KF_VOICE_PATHS];
+    int path_count;
+} bb_kf_voice_bank;
+
+typedef struct {
     bb_kf_loop loops[BB_KF_LOOPS];
     int loop_count;
     bb_kf_camera camera[BB_KF_CAMERA];
@@ -151,6 +160,8 @@ typedef struct {
     int background_count;
     bb_kf_video video[BB_KF_VIDEO];
     int video_count;
+    bb_kf_voice_bank voice_bank[BB_KF_VOICE_BANKS];
+    int voice_bank_count;
 } bb_keyframes;
 
 /* Returns the number of loops read, or -1 when the file is missing. */
@@ -169,6 +180,8 @@ void bb_keyframes_camera_at(const bb_keyframes *kf, double t, float *x, float *y
 int bb_keyframes_background_index(const bb_keyframes *kf, double t);
 /* Index of the video active at `t`, or -1. */
 int bb_keyframes_video_index(const bb_keyframes *kf, double t);
+/* Index of the voice bank active at `t`, or -1. */
+int bb_keyframes_voice_bank_index(const bb_keyframes *kf, double t);
 
 /* -------------------------------------------------------------------------
  * gameplay

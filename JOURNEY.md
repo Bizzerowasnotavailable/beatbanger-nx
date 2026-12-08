@@ -3,6 +3,16 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 6.1.3: voice_bank playback
+
+* **Chart voices**: `trigger_voice: true` notes now pick a random clip from the
+  `voice_bank` active at that timestamp. Every bank file is decoded before the
+  song starts; up to four clips mix on the voice channel at once, and a clip
+  already playing is not restarted.
+* **Data**: the keyframes reader keeps voice bank timestamps and `voice_paths`
+  alongside camera/background/video keys. Charts keep the per-note flag.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `6.1.3`.
+
 ## 2026-12-08 — 6.1.2: reliable climax audio and chart voice check
 
 * **Climax audio**: standalone `climax` `.ogg` files stay the first choice. For

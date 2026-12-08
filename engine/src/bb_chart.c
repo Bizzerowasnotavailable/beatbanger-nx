@@ -78,6 +78,7 @@ static int load_modern(bb_arena *arena, const bb_value *data, bb_chartset *out)
             note->hold_end = (float)bb_vnum(bb_obj_get(row, "hold_end_timestamp"), 0.0);
             note->lane = (uint8_t)bb_vint(bb_obj_get(row, "input_type"), 0);
             note->kind = (uint8_t)bb_vint(bb_obj_get(row, "note_modifier"), 0);
+            note->trigger_voice = (uint8_t)(bb_vint(bb_obj_get(row, "trigger_voice"), 0) != 0);
             if (note->lane >= 8) {
                 note->lane = 0;
             }
@@ -115,11 +116,13 @@ static int load_legacy(bb_arena *arena, const bb_value *data, double bpm, bb_cha
             note->hold_end = (float)(bb_vnum(bb_obj_get(row, "hold_end_timestamp"), 0.0) * beat);
             note->lane = (uint8_t)bb_vint(bb_obj_get(row, "input_type"), 0);
             note->kind = (uint8_t)bb_vint(bb_obj_get(row, "note_modifier"), 0);
+            note->trigger_voice = (uint8_t)(bb_vint(bb_obj_get(row, "trigger_voice"), 0) != 0);
         } else if (row->type == BB_V_ARR && bb_arr_len(row) >= 2) {
             note->t = (float)(bb_vnum(bb_arr_at(row, 0), 0.0) * beat);
             note->hold_end = 0.0f;
             note->lane = (uint8_t)bb_vint(bb_arr_at(row, 1), 0);
             note->kind = (uint8_t)bb_vint(bb_arr_at(row, 2), 0);
+            note->trigger_voice = 0;
         } else {
             continue;
         }

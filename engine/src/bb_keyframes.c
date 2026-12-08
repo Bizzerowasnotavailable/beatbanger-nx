@@ -48,6 +48,19 @@ static void sort_background(bb_kf_background *items, int count)
     }
 }
 
+static void sort_voice_banks(bb_kf_voice_bank *items, int count)
+{
+    for (int i = 1; i < count; i++) {
+        bb_kf_voice_bank key = items[i];
+        int j = i - 1;
+        while (j >= 0 && items[j].timestamp > key.timestamp) {
+            items[j + 1] = items[j];
+            j--;
+        }
+        items[j + 1] = key;
+    }
+}
+
 static void sort_video(bb_kf_video *items, int count)
 {
     for (int i = 1; i < count; i++) {
@@ -253,6 +266,30 @@ int bb_keyframes_load(bb_arena *arena, const char *path, bb_keyframes *out)
     }
     sort_video(out->video, out->video_count);
 
+    /* Voice banks: timestamp plus the clips that may fire on trigger_voice
+     * notes until the next bank takes over. */
+    const bb_value *voices = bb_obj_get(data, "voice_bank");
+    count = bb_arr_len(voices);
+    for (size_t i = 0; i < count && out->voice_bank_count < BB_KF_VOICE_BANKS; i++) {
+        const bb_value *item = bb_arr_at(voices, i);
+        if (!item || item->type != BB_V_OBJ) {
+            continue;
+        }
+        bb_kf_voice_bank *bank = &out->voice_bank[out->voice_bank_count];
+        memset(bank, 0, sizeof(*bank));
+        bank->timestamp = bb_vnum(bb_obj_get(item, "timestamp"), 0.0);
+        const bb_value *paths = bb_obj_get(item, "voice_paths");
+        size_t path_count = bb_arr_len(paths);
+        for (size_t p = 0; p < path_count && bank->path_count < BB_KF_VOICE_PATHS; p++) {
+            const char *path = bb_vstr(bb_arr_at(paths, p), NULL);
+            if (path) {
+                bank->paths[bank->path_count++] = path;
+            }
+        }
+        out->voice_bank_count++;
+    }
+    sort_voice_banks(out->voice_bank, out->voice_bank_count);
+
     return out->loop_count;
 }
 
@@ -287,6 +324,19 @@ int bb_keyframes_video_index(const bb_keyframes *kf, double t)
     int index = -1;
     for (int i = 0; i < kf->video_count; i++) {
         if (kf->video[i].timestamp <= t) {
+            index = i;
+        } else {
+            break;
+        }
+    }
+    return index;
+}
+
+int bb_keyframes_voice_bank_index(const bb_keyframes *kf, double t)
+{
+    int index = -1;
+    for (int i = 0; i < kf->voice_bank_count; i++) {
+        if (kf->voice_bank[i].timestamp <= t) {
             index = i;
         } else {
             break;

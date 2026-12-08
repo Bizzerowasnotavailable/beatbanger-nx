@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "6.1.2"
+#define BB_VERSION   "6.1.3"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -149,6 +149,11 @@ typedef struct {
     int last_judgement;
     double last_judgement_at;
     int audio_loaded;
+    /* voice_bank clips preloaded for this run, one audio slot per unique file */
+    const char *voice_paths[BB_VOICE_CLIPS];
+    int voice_bank_slots[BB_KF_VOICE_BANKS][BB_KF_VOICE_PATHS];
+    int voice_clip_count;
+    unsigned voice_rng;
     int paused;
     double pause_started;
     int pause_index;        /* highlighted row on the pause menu */
@@ -874,6 +879,74 @@ static void path_join(char *out, size_t size, const char *dir, const char *name)
     out[dir_len + name_len] = '\0';
 }
 
+/* Decode every clip referenced by keyframes voice_bank before the song starts.
+ * Loading on the first trigger would stutter the note it belongs to. */
+static void load_voice_banks(app *a, const char *level_dir)
+{
+    audio_voice_unload_all();
+    a->voice_clip_count = 0;
+    a->voice_rng = 0x9e3779b9u;
+    for (int b = 0; b < BB_KF_VOICE_BANKS; b++) {
+        for (int p = 0; p < BB_KF_VOICE_PATHS; p++) {
+            a->voice_bank_slots[b][p] = -1;
+        }
+    }
+
+    const bb_keyframes *kf = &a->sprites.keyframes;
+    if (!kf->voice_bank_count) {
+        return;
+    }
+    char dir[PATH_MAX_LEN];
+    char base[PATH_MAX_LEN];
+    char full[PATH_MAX_LEN];
+    path_join(dir, sizeof(dir), level_dir, "/audio");
+    path_join(base, sizeof(base), dir, "/");
+
+    for (int b = 0; b < kf->voice_bank_count; b++) {
+        const bb_kf_voice_bank *bank = &kf->voice_bank[b];
+        for (int p = 0; p < bank->path_count; p++) {
+            const char *rel = bank->paths[p];
+            int slot = -1;
+            for (int i = 0; i < a->voice_clip_count; i++) {
+                if (a->voice_paths[i] && strcmp(a->voice_paths[i], rel) == 0) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot < 0) {
+                path_join(full, sizeof(full), base, rel);
+                slot = audio_voice_load(full);
+                if (slot >= 0) {
+                    a->voice_paths[slot] = rel;
+                    a->voice_clip_count = slot + 1;
+                }
+            }
+            a->voice_bank_slots[b][p] = slot;
+        }
+    }
+    blog("voice: banks=%d clips=%d", kf->voice_bank_count, a->voice_clip_count);
+}
+
+/* A successfully hit trigger_voice note picks a random clip from the bank that
+ * is active at that chart timestamp. */
+static void trigger_note_voice(app *a, const bb_note *note)
+{
+    if (!note->trigger_voice) {
+        return;
+    }
+    int bank = bb_keyframes_voice_bank_index(&a->sprites.keyframes, note->t);
+    if (bank < 0) {
+        return;
+    }
+    int count = a->sprites.keyframes.voice_bank[bank].path_count;
+    if (count <= 0) {
+        return;
+    }
+    a->voice_rng = a->voice_rng * 1664525u + 1013904223u;
+    int pick = (int)((a->voice_rng >> 16) % (unsigned)count);
+    audio_voice_play(a->voice_bank_slots[bank][pick]);
+}
+
 /* First .ogg in the level audio folder whose name mentions climax. */
 static int find_level_climax(const char *level_dir, char *out, size_t size)
 {
@@ -1004,6 +1077,7 @@ static void start_level(app *a)
     blog("sprites: loops=%d camera=%d bg=%d dir=%s", loops, a->sprites.keyframes.camera_count,
          a->sprites.keyframes.background_count, level_dir);
     a->sprite_status[0] = '\0';
+    load_voice_banks(a, level_dir);
 
     bb_chart *chart = &a->chartset.charts[a->chart_index];
     a->judged = (uint8_t *)bb_alloc(&a->play_arena, (size_t)chart->note_count + 1);
@@ -1150,6 +1224,7 @@ static void score_note(app *a, int index, double delta)
         a->sprites.frozen = 0;
         audio_set_muffled(0);
     }
+    trigger_note_voice(a, &chart->notes[index]);
     audio_hit();
 }
 
@@ -1216,6 +1291,7 @@ static void finish_run(app *a)
         }
     }
     audio_stop();
+    audio_voice_unload_all();
     if (a->state.failed) {
         audio_sfx_play(BB_SFX_GAME_OVER);
     }
@@ -1482,6 +1558,7 @@ static void abandon_run(app *a, view_t target)
     a->audio_loaded = 0;
     audio_set_muffled(0);
     audio_stop();
+    audio_voice_unload_all();
     if (target != VIEW_PLAY) {
         resume_menu_music(a);
     }

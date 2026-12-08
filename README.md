@@ -13,7 +13,7 @@
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
   <img alt="status" src="https://img.shields.io/badge/status-stable-3fb950?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-6.1.2-cat?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-6.1.3-cat?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
 </p>
@@ -45,6 +45,7 @@ game rules, menus and rendering are rebuilt natively.
 * Native 4-lane rhythm loop with judgement, combo, score, accuracy and four lives.
 * OGG playback locked to the chart clock, hit clicks, and a menu loop from the install.
 * Per-level shutter on every blink, plus the level's climax audio during the ending cutscene.
+* Chart `trigger_voice` notes pull their lick/suck/moan clips from the level's `voice_bank`.
 * Base-pack SFX for menu move/confirm, game over and level start.
 * Level animation sheets, camera keys and background layers from `keyframes.cfg`.
 * Pre and post photo cutscenes with panels, dialogue and mixed audio.
