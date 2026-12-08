@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "7.2.2"
+#define BB_VERSION   "7.3.0"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -119,6 +119,9 @@ typedef struct {
     int streamer_mode; /* DEV: skip climax videos, keep the sprite fallback */
     unsigned achievements; /* bit per achievement_def */
     unsigned long long perfect_levels; /* bit per level with a perfect clear */
+    unsigned ach_toast_queue;
+    int ach_toast_index;
+    double ach_toast_at;
     int ach_index;
     int menu_index;
     int mod_index; /* selected row in the main-menu MODS browser */
@@ -413,6 +416,7 @@ static void achievement_unlock(app *a, int index)
         return;
     }
     a->achievements |= 1u << index;
+    a->ach_toast_queue |= 1u << index;
     settings_save(a);
     blog("achievement: %s", ACHIEVEMENTS[index].name);
 }
@@ -2737,6 +2741,42 @@ static void draw_achievements(app *a)
               (SDL_Color){ 105, 105, 120, 255 });
 }
 
+/* Short top-center unlock card, queued so a multi-unlock run shows each one. */
+static void draw_achievement_toast(app *a)
+{
+    double now = now_seconds();
+    if (a->ach_toast_index < 0 || now - a->ach_toast_at > 3.4) {
+        a->ach_toast_index = -1;
+        for (int i = 0; i < ACHIEVEMENT_COUNT; i++) {
+            if (a->ach_toast_queue & (1u << i)) {
+                a->ach_toast_queue &= ~(1u << i);
+                a->ach_toast_index = i;
+                a->ach_toast_at = now;
+                break;
+            }
+        }
+        if (a->ach_toast_index < 0) {
+            return;
+        }
+    }
+
+    int w = 620;
+    int h = 96;
+    int x = (SCREEN_W - w) / 2;
+    int y = 34;
+    SDL_Renderer *r = a->renderer;
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    fill(r, x + 5, y + 6, w, h, (SDL_Color){ 0, 0, 0, 150 });
+    fill(r, x, y, w, h, (SDL_Color){ 24, 24, 32, 238 });
+    fill(r, x, y, 7, h, (SDL_Color){ 247, 183, 50, 255 });
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+
+    draw_text(r, x + 24, y + 13, 1, "ACHIEVEMENT UNLOCKED",
+              (SDL_Color){ 247, 183, 50, 255 });
+    draw_text(r, x + 24, y + 31, 2, ACHIEVEMENTS[a->ach_toast_index].name, COL_TEXT);
+    draw_text(r, x + 24, y + 67, 1, ACHIEVEMENTS[a->ach_toast_index].desc, COL_DIM);
+}
+
 static const char *const SETTINGS_TABS[] = { "AUDIO", "GAMEPLAY", "CONTROLS", "DEV", "TOYS" };
 #define SETTINGS_SECTION_COUNT ((int)(sizeof(SETTINGS_TABS) / sizeof(SETTINGS_TABS[0])))
 
@@ -3111,6 +3151,7 @@ int main(int argc, char **argv)
     a.miss_lane = -1;
     a.hit_lane = -1;
     a.binding = -1;
+    a.ach_toast_index = -1;
     a.master_volume = 100;
     a.music_volume = 100;
     a.sfx_volume = 100;
@@ -3749,6 +3790,7 @@ int main(int argc, char **argv)
             break;
         }
 
+        draw_achievement_toast(&a);
         SDL_RenderPresent(a.renderer);
         if (a.view == VIEW_PLAY && a.ending && a.ending_video) {
             video_prefetch();

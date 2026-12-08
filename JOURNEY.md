@@ -3,6 +3,13 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 7.3.0: achievement unlock popup
+
+* **Toast**: unlocking an achievement queues a top-center card with the name
+  and description for 3.4 seconds. Multiple unlocks play in sequence.
+* **Visible everywhere**: the toast draws over play, results and menus.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.3.0`. Released.
+
 ## 2026-12-08 — 7.2.2: album boot splash
 
 * **Boot**: the menu-music loader now shows
