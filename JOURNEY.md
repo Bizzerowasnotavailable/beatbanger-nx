@@ -3,6 +3,17 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 6.0.1: victory retry, menu shift and logo pulse
+
+* **Victory**: the second button is now `RETRY LEVEL` and starts the level
+  again through the normal splash. `CONTINUE` still opens the post-song story.
+  D-pad selects, A confirms.
+* **Title menu**: the green `>` marker is gone. The selected row shifts 18 px
+  to the right instead, and keeps the bright label colour.
+* **Logo**: the wordmark and its stripes scale up 5% on the 110 BPM beat with
+  the same fast decay as the level carousel, anchored around the logo centre.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `6.0.1`.
+
 ## 2026-12-08 — 6.0: splash, victory and DEV parity
 
 * **Splash**: the grey bottom band and centred `LOADING` text are gone. A

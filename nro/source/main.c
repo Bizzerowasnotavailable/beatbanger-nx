@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "6.0"
+#define BB_VERSION   "6.0.1"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -131,7 +131,7 @@ typedef struct {
     /* Progression: levels before this index are playable (0 is always Cathy). */
     int unlocked_levels;
     int unlock_rank[64]; /* retail position of each level index (Vol1 first) */
-    int results_index;   /* victory buttons: 0 CONTINUE, 1 LEVEL SELECT */
+    int results_index;   /* victory buttons: 0 CONTINUE, 1 RETRY LEVEL */
 
     double song_time;
     double song_started;
@@ -391,7 +391,6 @@ static void log_open(void)
 static const SDL_Color COL_BG = { 10, 10, 16, 255 };
 static const SDL_Color COL_TEXT = { 245, 245, 250, 255 };
 static const SDL_Color COL_DIM = { 150, 150, 170, 255 };
-static const SDL_Color COL_GOOD = { 90, 220, 140, 255 };
 static const SDL_Color COL_BAD = { 230, 90, 90, 255 };
 static const SDL_Color COL_ORANGE = { 255, 165, 60, 255 };
 
@@ -1545,7 +1544,7 @@ static void draw_victory(app *a, SDL_Renderer *r)
         draw_text(r, box_x + box_w - 16 - text_width(rows[i], 2), y + 11, 2, rows[i], COL_TEXT);
     }
 
-    static const char *const buttons[2] = { "CONTINUE", "LEVEL SELECT" };
+    static const char *const buttons[2] = { "CONTINUE", "RETRY LEVEL" };
     int button_w[2] = { text_width(buttons[0], 4), text_width(buttons[1], 4) };
     int gap = 110;
     int buttons_x = (SCREEN_W - (button_w[0] + gap + button_w[1])) / 2;
@@ -1771,6 +1770,14 @@ static void draw_lock(SDL_Renderer *r, int cx, int cy, SDL_Color color)
     fill(r, cx - 4, cy + 6, 8, 10, (SDL_Color){ 18, 18, 22, 255 });
 }
 
+/* Beat impact at 110 BPM, shared by the carousel, logo and selected row. */
+static float menu_pulse(void)
+{
+    double phase = now_seconds() * (MENU_PULSE_BPM / 60.0);
+    phase -= floor(phase);
+    return (float)exp(-phase * 6.5);
+}
+
 static void draw_menu(app *a)
 {
     SDL_Renderer *r = a->renderer;
@@ -1860,9 +1867,7 @@ static void draw_menu(app *a)
     /* Carousel: the selected level in the middle with the previous and next
      * levels either side. The pulse is a beat impact, not a sine: full size on
      * the 110 BPM beat, then a quick decay until the next thump. */
-    double beat_phase = now_seconds() * (MENU_PULSE_BPM / 60.0);
-    beat_phase -= floor(beat_phase);
-    float pulse = (float)exp(-beat_phase * 6.5);
+    float pulse = menu_pulse();
     int centre_x = SCREEN_W / 2, centre_y = 326;
     int radius = 116 + (int)(pulse * 9.0f);
 
@@ -2144,14 +2149,27 @@ static void draw_title(app *a)
     draw_stage_backdrop(r);
 
     /* Wordmark: white letters throwing a red shadow, framed by the pink and
-     * orange stripes of the logo badge. */
-    fill(r, 58, 40, 268, 9, (SDL_Color){ 226, 48, 74, 255 });
-    fill(r, 58, 49, 196, 5, (SDL_Color){ 255, 47, 138, 255 });
-    fill(r, 58, 168, 268, 6, (SDL_Color){ 255, 122, 48, 255 });
-    draw_text(r, 66, 60, 7, "BEAT", (SDL_Color){ 226, 48, 74, 255 });
-    draw_text(r, 60, 54, 7, "BEAT", COL_TEXT);
-    draw_text(r, 66, 118, 7, "BANGER", (SDL_Color){ 226, 48, 74, 255 });
-    draw_text(r, 60, 112, 7, "BANGER", COL_TEXT);
+     * orange stripes of the logo badge. The whole badge pulses on the same
+     * 110 BPM beat as the level carousel. */
+    float logo_scale = 1.0f + menu_pulse() * 0.05f;
+    float old_scale_x = 1.0f, old_scale_y = 1.0f;
+    SDL_RenderGetScale(r, &old_scale_x, &old_scale_y);
+    SDL_RenderSetScale(r, logo_scale, logo_scale);
+    const float logo_cx = 192.0f, logo_cy = 106.0f;
+#define LOGO_X(v) ((int)((float)(v) + logo_cx * (1.0f / logo_scale - 1.0f)))
+#define LOGO_Y(v) ((int)((float)(v) + logo_cy * (1.0f / logo_scale - 1.0f)))
+#define LOGO_W(v) (v)
+    fill(r, LOGO_X(58), LOGO_Y(40), LOGO_W(268), LOGO_W(9), (SDL_Color){ 226, 48, 74, 255 });
+    fill(r, LOGO_X(58), LOGO_Y(49), LOGO_W(196), LOGO_W(5), (SDL_Color){ 255, 47, 138, 255 });
+    fill(r, LOGO_X(58), LOGO_Y(168), LOGO_W(268), LOGO_W(6), (SDL_Color){ 255, 122, 48, 255 });
+    draw_text(r, LOGO_X(66), LOGO_Y(60), 7, "BEAT", (SDL_Color){ 226, 48, 74, 255 });
+    draw_text(r, LOGO_X(60), LOGO_Y(54), 7, "BEAT", COL_TEXT);
+    draw_text(r, LOGO_X(66), LOGO_Y(118), 7, "BANGER", (SDL_Color){ 226, 48, 74, 255 });
+    draw_text(r, LOGO_X(60), LOGO_Y(112), 7, "BANGER", COL_TEXT);
+#undef LOGO_X
+#undef LOGO_Y
+#undef LOGO_W
+    SDL_RenderSetScale(r, old_scale_x, old_scale_y);
 
     for (int i = 0; i < MENU_ITEM_COUNT; i++) {
         int y = 210 + i * 50;
@@ -2159,10 +2177,8 @@ static void draw_title(app *a)
         SDL_Color color = MENU_ITEMS[i].enabled ? (selected ? COL_TEXT : COL_DIM)
                                                 : (selected ? (SDL_Color){ 150, 150, 170, 255 }
                                                             : (SDL_Color){ 82, 82, 96, 255 });
-        if (selected) {
-            draw_text(r, 40, y, 4, ">", MENU_ITEMS[i].enabled ? COL_GOOD : (SDL_Color){ 120, 120, 138, 255 });
-        }
-        draw_text(r, 64, y, 4, MENU_ITEMS[i].label, color);
+        /* Selection is a small right shift, not an arrow marker. */
+        draw_text(r, selected ? 82 : 64, y, 4, MENU_ITEMS[i].label, color);
         if (!MENU_ITEMS[i].enabled) {
             draw_text(r, 64 + text_width(MENU_ITEMS[i].label, 4) + 22, y + 12, 1, "COMING SOON",
                       selected ? (SDL_Color){ 190, 130, 90, 255 } : (SDL_Color){ 92, 74, 60, 255 });
@@ -3101,8 +3117,7 @@ int main(int argc, char **argv)
                 }
                 if (pressed(a.pad_now.a, a.pad_prev.a)) {
                     if (a.results_index == 1) {
-                        resume_menu_music(&a);
-                        a.view = VIEW_MENU;
+                        begin_splash(&a);
                     } else if (!start_cutscene(&a, 1)) {
                         /* Cutscenes are off or the level has no post script:
                          * CONTINUE goes straight back to level select. */
