@@ -13,7 +13,19 @@ enum {
     AUDIO_VOL_COUNT,
 };
 
+/* Base-pack one-shots loaded from data/base/base_level/audio. */
+enum {
+    BB_SFX_MOVE = 0,
+    BB_SFX_CONFIRM,
+    BB_SFX_GAME_OVER,
+    BB_SFX_LEVEL_START,
+    BB_SFX_SHUTTER,
+    BB_SFX_COUNT,
+};
+
 int audio_init(void);
+int audio_sfx_load(int id, const char *ogg_path);
+void audio_sfx_play(int id);
 void audio_set_volume(int channel, int percent);
 int audio_volume(int channel);
 int audio_load(const char *ogg_path);

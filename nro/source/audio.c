@@ -118,6 +118,15 @@ static int g_click_len;
 static int g_voice[VOICES];
 static int g_voice_age[VOICES];
 
+/* Base-pack one-shots. Each slot restarts when replayed, so holding a menu
+ * direction cannot stack a dozen copies of the same sound. */
+static struct {
+    short *data;
+    Uint32 frames;
+    Uint32 cursor;
+    int active;
+} g_sfx[BB_SFX_COUNT];
+
 const char *audio_error(void)
 {
     return g_error;
@@ -162,6 +171,19 @@ static void mix(void *userdata, Uint8 *stream, int len)
             int right = g_extra[g_extra_cursor * 2 + 1];
             sample += (left + right) / 2 * voice_gain / 100;
             g_extra_cursor++;
+        }
+        for (int s = 0; s < BB_SFX_COUNT; s++) {
+            if (!g_sfx[s].active) {
+                continue;
+            }
+            if (g_sfx[s].cursor < g_sfx[s].frames) {
+                int left = g_sfx[s].data[g_sfx[s].cursor * 2];
+                int right = g_sfx[s].data[g_sfx[s].cursor * 2 + 1];
+                sample += (left + right) / 2 * sfx_gain / 100;
+                g_sfx[s].cursor++;
+            } else {
+                g_sfx[s].active = 0;
+            }
         }
         for (int v = 0; v < VOICES; v++) {
             if (g_voice[v] < 0) {
@@ -243,6 +265,13 @@ void audio_unload(void)
     free(g_song.data);
     free(g_menu.data);
     free(g_scene.data);
+    for (int s = 0; s < BB_SFX_COUNT; s++) {
+        free(g_sfx[s].data);
+        g_sfx[s].data = NULL;
+        g_sfx[s].frames = 0;
+        g_sfx[s].cursor = 0;
+        g_sfx[s].active = 0;
+    }
     free(g_extra);
     g_extra = NULL;
     g_extra_frames = 0;
@@ -378,6 +407,9 @@ static void start_track(track *selected, int loops)
     g_cursor = 0;
     g_played_frames = 0;
     reset_voices();
+    for (int s = 0; s < BB_SFX_COUNT; s++) {
+        g_sfx[s].active = 0;
+    }
     g_muffled = 0;
     g_lowpass = 0.0f;
     SDL_UnlockAudioDevice(g_device);
@@ -407,6 +439,9 @@ void audio_stop(void)
     g_extra_on = 0;
     g_extra_cursor = 0;
     g_extra_frames = 0;
+    for (int s = 0; s < BB_SFX_COUNT; s++) {
+        g_sfx[s].active = 0;
+    }
     SDL_UnlockAudioDevice(g_device);
     SDL_PauseAudioDevice(g_device, 1);
     g_playing = 0;
@@ -429,6 +464,41 @@ void audio_resume(void)
     }
     SDL_PauseAudioDevice(g_device, 0);
     g_paused = 0;
+}
+
+int audio_sfx_load(int id, const char *ogg_path)
+{
+    if (id < 0 || id >= BB_SFX_COUNT || !ogg_path || !ogg_path[0]) {
+        return -1;
+    }
+    if (audio_init() != 0) {
+        return -1;
+    }
+    Uint32 frames = 0;
+    short *data = decode_track(ogg_path, &frames);
+    if (!data) {
+        return -1;
+    }
+    SDL_LockAudioDevice(g_device);
+    free(g_sfx[id].data);
+    g_sfx[id].data = data;
+    g_sfx[id].frames = frames;
+    g_sfx[id].cursor = 0;
+    g_sfx[id].active = 0;
+    SDL_UnlockAudioDevice(g_device);
+    return 0;
+}
+
+void audio_sfx_play(int id)
+{
+    if (!g_ready || id < 0 || id >= BB_SFX_COUNT || !g_sfx[id].data || g_sfx[id].frames == 0) {
+        return;
+    }
+    SDL_LockAudioDevice(g_device);
+    g_sfx[id].cursor = 0;
+    g_sfx[id].active = 1;
+    SDL_UnlockAudioDevice(g_device);
+    SDL_PauseAudioDevice(g_device, 0);
 }
 
 void audio_hit(void)

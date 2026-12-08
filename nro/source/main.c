@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "6.0.1"
+#define BB_VERSION   "6.1.0"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -427,6 +427,7 @@ static void draw_text_centered(SDL_Renderer *renderer, int center_x, int y, int 
 /* The level's own art while its chart, sheets and song are decoding. */
 static void splash(app *a, const char *title, const char *subtitle);
 static void begin_splash(app *a);
+static void load_base_sfx(app *a);
 static void finish_run(app *a);
 static int start_cutscene(app *a, int post);
 static void finish_cutscene(app *a);
@@ -677,6 +678,7 @@ static int scan_install(app *a, int allow_manifest)
     if (a->unlocked_levels > a->install.level_count) {
         a->unlocked_levels = a->install.level_count;
     }
+    load_base_sfx(a);
     a->view = VIEW_MENU;
     return 0;
 }
@@ -854,6 +856,38 @@ static int find_menu_music(app *a)
     return -1;
 }
 
+/* Base-pack UI and game-state sounds: menu move/confirm, game over, level
+ * start and the shutter used by every blink transition. */
+static void load_base_sfx(app *a)
+{
+    if (!a->install.root || !a->install.root[0]) {
+        return;
+    }
+    static const struct {
+        int id;
+        const char *name;
+    } files[] = {
+        { BB_SFX_MOVE, "sfx_squish.ogg" },
+        { BB_SFX_CONFIRM, "sfx_slap.ogg" },
+        { BB_SFX_GAME_OVER, "sfx_game_over.ogg" },
+        { BB_SFX_LEVEL_START, "sfx_level_start.ogg" },
+        { BB_SFX_SHUTTER, "sfx_shutter.ogg" },
+    };
+    char dir[PATH_MAX_LEN - 64];
+    snprintf(dir, sizeof(dir), "%s/base/base_level/audio", a->install.root);
+    int loaded = 0;
+    for (unsigned i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        char path[PATH_MAX_LEN];
+        snprintf(path, sizeof(path), "%s/%.32s", dir, files[i].name);
+        if (audio_sfx_load(files[i].id, path) == 0) {
+            loaded++;
+        } else {
+            blog("sfx: missing %s", path);
+        }
+    }
+    blog("sfx: %d/%d from %s", loaded, (int)(sizeof(files) / sizeof(files[0])), dir);
+}
+
 static void load_menu_music(app *a)
 {
     if (a->menu_music_ready) {
@@ -936,6 +970,7 @@ static void start_level(app *a)
     } else {
         audio_stop();
     }
+    audio_sfx_play(BB_SFX_LEVEL_START);
 
     a->frozen = 0;
     a->sprites.frozen = 0;
@@ -1122,6 +1157,9 @@ static void finish_run(app *a)
         }
     }
     audio_stop();
+    if (a->state.failed) {
+        audio_sfx_play(BB_SFX_GAME_OVER);
+    }
     a->results_index = 0;
     a->view = VIEW_RESULTS;
 }
@@ -1211,6 +1249,7 @@ static void update_play(app *a)
         a->ending_at = now_seconds();
         a->ending_song = a->song_time;
         a->scene_flash_at = a->ending_at; /* blink into the climax clip */
+        audio_sfx_play(BB_SFX_SHUTTER);
         if (a->frozen) {
             a->frozen = 0;
             a->sprites.frozen = 0;
@@ -1303,6 +1342,7 @@ static void draw_play(app *a)
     if (a->sprites.transitions != a->seen_scene_transitions) {
         a->seen_scene_transitions = a->sprites.transitions;
         a->scene_flash_at = now_seconds();
+        audio_sfx_play(BB_SFX_SHUTTER);
     }
     if (strcmp(a->sprite_status, a->sprites.status) != 0) {
         snprintf(a->sprite_status, sizeof(a->sprite_status), "%s", a->sprites.status);
@@ -2703,11 +2743,14 @@ int main(int argc, char **argv)
         case VIEW_TITLE:
             if (pressed(a.pad_now.up, a.pad_prev.up) && a.menu_index > 0) {
                 a.menu_index--;
+                audio_sfx_play(BB_SFX_MOVE);
             }
             if (pressed(a.pad_now.down, a.pad_prev.down) && a.menu_index + 1 < MENU_ITEM_COUNT) {
                 a.menu_index++;
+                audio_sfx_play(BB_SFX_MOVE);
             }
-            if (pressed(a.pad_now.a, a.pad_prev.a)) {
+            if (pressed(a.pad_now.a, a.pad_prev.a) && MENU_ITEMS[a.menu_index].enabled) {
+                audio_sfx_play(BB_SFX_CONFIRM);
                 if (a.menu_index == 0) {
                     a.chart_index = 0;
                     a.view = VIEW_MENU;
@@ -2874,9 +2917,15 @@ int main(int argc, char **argv)
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 a.view = VIEW_TITLE;
             }
+            if (pressed(a.pad_now.up, a.pad_prev.up) || pressed(a.pad_now.down, a.pad_prev.down) ||
+                pressed(a.pad_now.left, a.pad_prev.left) || pressed(a.pad_now.right, a.pad_prev.right) ||
+                pressed(a.pad_now.l, a.pad_prev.l) || pressed(a.pad_now.r, a.pad_prev.r)) {
+                audio_sfx_play(BB_SFX_MOVE);
+            }
             if (pressed(a.pad_now.a, a.pad_prev.a) && a.volume_levels[a.volume_index] > 0) {
                 const bb_level *level = &a.install.levels[a.level_index];
                 if (!level->coming_soon && a.unlock_rank[a.level_index] < a.unlocked_levels) {
+                    audio_sfx_play(BB_SFX_CONFIRM);
                     a.chart_index = 0;
                     a.view = VIEW_DIFFICULTY;
                 }
@@ -2906,10 +2955,15 @@ int main(int argc, char **argv)
             if (pressed(a.pad_now.right, a.pad_prev.right) && a.chart_index + 1 < charts) {
                 a.chart_index++;
             }
+            if (pressed(a.pad_now.up, a.pad_prev.up) || pressed(a.pad_now.down, a.pad_prev.down) ||
+                pressed(a.pad_now.left, a.pad_prev.left) || pressed(a.pad_now.right, a.pad_prev.right)) {
+                audio_sfx_play(BB_SFX_MOVE);
+            }
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 a.view = VIEW_MENU;
             }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                audio_sfx_play(BB_SFX_CONFIRM);
                 if (!start_cutscene(&a, 0)) {
                     begin_splash(&a);
                 }
@@ -2997,6 +3051,9 @@ int main(int argc, char **argv)
                     if (pressed(a.pad_now.down, a.pad_prev.down) &&
                         a.pause_index + 1 < PAUSE_ITEM_COUNT) {
                         a.pause_index++;
+                    }
+                    if (pressed(a.pad_now.up, a.pad_prev.up) || pressed(a.pad_now.down, a.pad_prev.down)) {
+                        audio_sfx_play(BB_SFX_MOVE);
                     }
                     /* B backs out the same way RESUME does; the list owns the
                      * navigation now that LEVEL SELECT is a row. */
@@ -3114,8 +3171,10 @@ int main(int argc, char **argv)
                            pressed(a.pad_now.down, a.pad_prev.down);
                 if (move) {
                     a.results_index = 1 - a.results_index;
+                    audio_sfx_play(BB_SFX_MOVE);
                 }
                 if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                    audio_sfx_play(BB_SFX_CONFIRM);
                     if (a.results_index == 1) {
                         begin_splash(&a);
                     } else if (!start_cutscene(&a, 1)) {
