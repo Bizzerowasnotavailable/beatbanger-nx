@@ -3,6 +3,43 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 7.0.0: mod support
+
+* **Mod packs**: `sdmc:/switch/beatbanger/mods/` is scanned next to `data/`.
+  Both `mods/<mod>/config/notes.cfg` and `mods/<mod>/default/config/notes.cfg`
+  layouts are accepted, plus extra level folders inside a pack.
+* **Main menu**: the existing `MODS` entry is enabled and opens a
+  `COMMUNITY CHARTS` browser. Mod levels no longer become a carousel volume.
+* **Paths**: mod levels use the SD base as `root` and `mods/...` as `dir`, so
+  charts, splash art, sprites, audio and video resolve outside `data/`.
+* **Video**: added one-frame lookahead decoding and RGBA conversion after
+  present. Theora decode no longer lands on the next frame deadline, reducing
+  stutter on 24 fps mod clips such as Isabelle's 15 s ending.
+* **Progression**: mods use rank -1, so they are always open and a cleared mod
+  cannot advance the retail unlock counter.
+* **Staged data**: the Windows mod folder's `Fried Brain 55`, `Isabelle` and
+  legacy `WhatsApp` were copied to Eden's `sdmc:/switch/beatbanger/mods/`.
+  The two 2.x packs are supported; `WhatsApp` is a legacy `chart.cfg` mod and
+  is not read yet.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.0.0`.
+
+## 2026-12-08 — 6.2.0: mod packs
+
+* **SD mods**: `sdmc:/switch/beatbanger/mods/` is scanned next to `data/`.
+  Each mod folder may hold a level directly (`config/notes.cfg`) or level
+  folders such as `default/`; all are collected under a new MODS tab.
+* **Progression**: MODS levels use rank -1, so they are playable immediately
+  and clearing one cannot advance the retail unlock counter.
+* **UI**: the existing main-menu `MODS` entry is enabled and opens a
+  `COMMUNITY CHARTS` browser. Mod levels no longer become a carousel volume.
+* **Staged data**: the Windows mod folder's `Fried Brain 55`, `Isabelle` and
+  legacy `WhatsApp` were copied to Eden's `sdmc:/switch/beatbanger/mods/`.
+  The two 2.x packs are scannable; `WhatsApp` is a legacy `chart.cfg` mod and
+  is not read yet.
+* **Path fix**: mod levels keep the SD base as `root` plus `mods/<mod>/default`
+  as `dir`, so chart, splash, art and audio paths resolve outside `data/`.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `6.2.0`. Not released.
+
 ## 2026-12-08 — 6.1.3: voice_bank playback
 
 * **Chart voices**: `trigger_voice: true` notes now pick a random clip from the

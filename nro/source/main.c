@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "6.1.3"
+#define BB_VERSION   "7.0.0"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -43,6 +43,7 @@ typedef enum {
     VIEW_PLAY,
     VIEW_RESULTS,
     VIEW_TITLE,
+    VIEW_MODS,
     VIEW_DIFFICULTY,
     VIEW_OPTIONS,
     VIEW_SPLASH,
@@ -115,6 +116,7 @@ typedef struct {
     int skip_ending; /* OPTIONS: start at the last 4 notes, straight to the climax */
     int skip_cutscenes; /* OPTIONS: jump over the pre and post photo panels */
     int menu_index;
+    int mod_index; /* selected row in the main-menu MODS browser */
 
     /* Settings overlay: section tab, selected row and an in-progress button
      * rebind. Volumes are 0..100 and are applied to the mixer live. */
@@ -437,6 +439,7 @@ static void load_base_sfx(app *a);
 static void finish_run(app *a);
 static int start_cutscene(app *a, int post);
 static void finish_cutscene(app *a);
+static void draw_mods(app *a);
 
 /* Small loading progression bar, bottom-left. It reaches full just as the
  * splash hands over to the chart and song decode. */
@@ -501,6 +504,37 @@ static const bb_level *current_level(const app *a)
         return NULL;
     }
     return &a->install.levels[a->level_index];
+}
+
+static int level_is_mod(const bb_level *level)
+{
+    return level && level->dir && strncmp(level->dir, "mods/", 5) == 0;
+}
+
+static int mod_level_count(const app *a)
+{
+    int count = 0;
+    for (int i = 0; i < a->install.level_count; i++) {
+        if (level_is_mod(&a->install.levels[i])) {
+            count++;
+        }
+    }
+    return count;
+}
+
+static int mod_level_at(const app *a, int ordinal)
+{
+    int seen = 0;
+    for (int i = 0; i < a->install.level_count; i++) {
+        if (!level_is_mod(&a->install.levels[i])) {
+            continue;
+        }
+        if (seen == ordinal) {
+            return i;
+        }
+        seen++;
+    }
+    return -1;
 }
 
 static void default_palette(bb_chartset *set)
@@ -678,6 +712,12 @@ static int scan_install(app *a, int allow_manifest)
             }
         }
     }
+    for (int i = 0; i < a->install.level_count && i < 64; i++) {
+        if (level_is_mod(&a->install.levels[i])) {
+            /* Mods live in their own menu and never consume retail unlocks. */
+            a->unlock_rank[i] = -1;
+        }
+    }
     if (a->unlocked_levels < 1) {
         a->unlocked_levels = 1;
     }
@@ -714,6 +754,9 @@ static void compute_volumes(app *a)
 
     for (int i = 0; i < a->install.level_count; i++) {
         const char *dir = a->install.levels[i].dir;
+        if (strncmp(dir, "mods/", 5) == 0) {
+            continue;
+        }
         const char *slash = strchr(dir, '/');
         if (!slash || slash == dir) {
             continue;
@@ -779,6 +822,9 @@ static const char *volume_header(const char *pack)
     if (strcmp(pack, "bb_extras") == 0) {
         return "EXTRAS";
     }
+    if (strcmp(pack, "mods") == 0) {
+        return "MODS";
+    }
     return pack;
 }
 
@@ -792,6 +838,9 @@ static const char *volume_tab(const char *pack)
     }
     if (strcmp(pack, "bb_extras") == 0) {
         return "EXTRAS";
+    }
+    if (strcmp(pack, "mods") == 0) {
+        return "MODS";
     }
     return pack;
 }
@@ -807,6 +856,9 @@ static const char *volume_subtitle(const char *pack)
     if (strcmp(pack, "bb_extras") == 0) {
         return "SPECIAL FEATURES";
     }
+    if (strcmp(pack, "mods") == 0) {
+        return "COMMUNITY CHARTS";
+    }
     return pack;
 }
 
@@ -821,6 +873,9 @@ static int volume_sort_index(const char *pack)
     }
     if (strcmp(pack, "bb_extras") == 0) {
         return 2;
+    }
+    if (strcmp(pack, "mods") == 0) {
+        return 3;
     }
     return 99;
 }
@@ -2299,7 +2354,7 @@ typedef struct {
 } menu_row;
 
 static const menu_row MENU_ITEMS[] = {
-    { "PLAY", 1 },   { "OPTIONS", 1 },   { "MODS", 0 },   { "SHOP", 0 },
+    { "PLAY", 1 },   { "OPTIONS", 1 },   { "MODS", 1 },   { "SHOP", 0 },
     { "EXTRAS", 0 }, { "ACHIEVEMENTS", 0 }, { "QUIT", 1 },
 };
 #define MENU_ITEM_COUNT ((int)(sizeof(MENU_ITEMS) / sizeof(MENU_ITEMS[0])))
@@ -2382,6 +2437,75 @@ static void draw_title(app *a)
     snprintf(footer, sizeof(footer), "beatbanger-nx %s  %d LEVELS  %s", BB_VERSION, a->install.level_count,
              a->install.root);
     draw_text(r, SCREEN_W - 40 - text_width(footer, 1), SCREEN_H - 34, 1, footer, (SDL_Color){ 105, 105, 120, 255 });
+}
+
+/* Main-menu MODS browser: one row per installed 2.x mod level. */
+static void draw_mods(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    draw_stage_backdrop(r);
+    draw_text(r, 64, 54, 7, "MODS", COL_TEXT);
+    draw_text(r, 66, 132, 2, "COMMUNITY CHARTS", COL_DIM);
+
+    int count = mod_level_count(a);
+    if (count <= 0) {
+        draw_text(r, 66, 230, 3, "NO MODS INSTALLED", (SDL_Color){ 170, 170, 184, 255 });
+        draw_text(r, 66, 292, 1, "PUT 2.X MOD PACKS IN sdmc:/switch/beatbanger/mods", COL_DIM);
+        draw_text(r, 66, 318, 1, "EACH NEEDS default/config/notes.cfg", COL_DIM);
+        draw_text(r, 64, SCREEN_H - 58, 1, "B BACK", COL_DIM);
+        return;
+    }
+
+    enum { VISIBLE = 4, ROW_H = 116 };
+    int start = 0;
+    if (a->mod_index >= VISIBLE) {
+        start = a->mod_index - VISIBLE + 1;
+    }
+    if (start + VISIBLE > count) {
+        start = count > VISIBLE ? count - VISIBLE : 0;
+    }
+
+    for (int row = 0; row < VISIBLE && start + row < count; row++) {
+        int ordinal = start + row;
+        int index = mod_level_at(a, ordinal);
+        if (index < 0) {
+            continue;
+        }
+        const bb_level *level = &a->install.levels[index];
+        int y = 186 + row * ROW_H;
+        int selected = ordinal == a->mod_index;
+        if (selected) {
+            fill(r, 52, y - 12, SCREEN_W - 104, ROW_H - 18, (SDL_Color){ 36, 36, 46, 255 });
+            fill(r, 52, y - 12, 4, ROW_H - 18, COL_TEXT);
+        }
+
+        int art_size = 78;
+        SDL_Texture *art = portrait_for(a, index);
+        if (art) {
+            SDL_Rect dst = { 74, y, art_size, art_size };
+            SDL_RenderCopy(r, art, NULL, &dst);
+        } else {
+            fill(r, 74, y, art_size, art_size, (SDL_Color){ 58, 58, 70, 255 });
+        }
+
+        SDL_Color title_color = selected ? COL_TEXT : (SDL_Color){ 178, 178, 192, 255 };
+        draw_text(r, 178, y + 4, 4, level->title, title_color);
+        const char *character = level->character && level->character[0] ? level->character : "MOD LEVEL";
+        draw_text(r, 180, y + 48, 1, character, COL_DIM);
+
+        char stats[80];
+        snprintf(stats, sizeof(stats), "%d CHARTS   %d NOTES", level->chart_count, level->note_count);
+        draw_text(r, SCREEN_W - 84 - text_width(stats, 1), y + 48, 1, stats, COL_DIM);
+        if (selected) {
+            draw_text(r, SCREEN_W - 84 - text_width("A PLAY", 1), y + 4, 1, "A PLAY", COL_TEXT);
+        }
+    }
+
+    draw_text(r, 64, SCREEN_H - 58, 1, "D-PAD SELECT   A PLAY   B BACK", COL_DIM);
+    char footer[120];
+    snprintf(footer, sizeof(footer), "beatbanger-nx %s  %d MODS", BB_VERSION, count);
+    draw_text(r, SCREEN_W - 40 - text_width(footer, 1), SCREEN_H - 34, 1, footer,
+              (SDL_Color){ 105, 105, 120, 255 });
 }
 
 static const char *const SETTINGS_TABS[] = { "AUDIO", "GAMEPLAY", "CONTROLS", "DEV", "TOYS" };
@@ -2902,6 +3026,9 @@ int main(int argc, char **argv)
                     a.binding = -1;
                     a.options_from_pause = 0;
                     a.view = VIEW_OPTIONS;
+                } else if (a.menu_index == 2) {
+                    a.mod_index = 0;
+                    a.view = VIEW_MODS;
                 } else if (a.menu_index == MENU_ITEM_COUNT - 1) {
                     running = 0;
                 }
@@ -2910,6 +3037,37 @@ int main(int argc, char **argv)
                 draw_title(&a);
             }
             break;
+
+        case VIEW_MODS: {
+            int count = mod_level_count(&a);
+            if (count > 0) {
+                if (pressed(a.pad_now.up, a.pad_prev.up) && a.mod_index > 0) {
+                    a.mod_index--;
+                    audio_sfx_play(BB_SFX_MOVE);
+                }
+                if (pressed(a.pad_now.down, a.pad_prev.down) && a.mod_index + 1 < count) {
+                    a.mod_index++;
+                    audio_sfx_play(BB_SFX_MOVE);
+                }
+                if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                    int index = mod_level_at(&a, a.mod_index);
+                    if (index >= 0) {
+                        audio_sfx_play(BB_SFX_CONFIRM);
+                        a.level_index = index;
+                        a.chart_index = 0;
+                        a.view = VIEW_DIFFICULTY;
+                    }
+                }
+            }
+            if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                a.view = VIEW_TITLE;
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (a.view == VIEW_MODS) {
+                draw_mods(&a);
+            }
+            break;
+        }
 
         case VIEW_OPTIONS: {
             if (a.binding >= 0) {
@@ -3102,7 +3260,7 @@ int main(int argc, char **argv)
                 audio_sfx_play(BB_SFX_MOVE);
             }
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
-                a.view = VIEW_MENU;
+                a.view = level_is_mod(level) ? VIEW_MODS : VIEW_MENU;
             }
             if (pressed(a.pad_now.a, a.pad_prev.a)) {
                 audio_sfx_play(BB_SFX_CONFIRM);
@@ -3334,6 +3492,9 @@ int main(int argc, char **argv)
         }
 
         SDL_RenderPresent(a.renderer);
+        if (a.view == VIEW_PLAY && a.ending && a.ending_video) {
+            video_prefetch();
+        }
     }
 
     blog("exit");

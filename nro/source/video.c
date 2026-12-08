@@ -85,8 +85,13 @@ static AVCodecContext *g_codec_ctx = NULL;
 static int g_video_stream = -1;
 static int g_audio_stream = -1;
 static struct SwsContext *g_sws_ctx = NULL;
-static AVFrame *g_frame = NULL;      /* decoded YUV frame */
-static AVFrame *g_rgb_frame = NULL;  /* converted RGBA frame */
+static AVFrame *g_frame = NULL;      /* decoded YUV frame on screen */
+static AVFrame *g_rgb_frame = NULL;  /* converted RGBA frame on screen */
+static AVFrame *g_next_frame = NULL; /* one frame decoded ahead */
+static AVFrame *g_next_rgb = NULL;   /* converted frame decoded ahead */
+static int g_have_next = 0;
+static double g_next_pts = 0.0;
+static int g_rgb_ready = 0;
 static SDL_Texture *g_texture = NULL;
 static SDL_Renderer *g_renderer = NULL;
 static int g_texture_w = 0;
@@ -116,7 +121,22 @@ static AVIOContext *g_avio_ctx = NULL;
  * a frame is available, 0 at end of stream. Sets g_frame_pts to the frame's
  * presentation time in seconds. Audio packets encountered along the way are
  * queued for the audio decoder instead of being discarded. */
-static int decode_next_frame(void)
+static int frame_pts(AVFrame *frame, double *out)
+{
+    if (frame->pts == AV_NOPTS_VALUE) {
+        if (g_frame_rate <= 0.0) {
+            return 0;
+        }
+        *out = (double)g_frame_index / g_frame_rate;
+    } else {
+        *out = (double)frame->pts * g_stream_tb;
+    }
+    return 1;
+}
+
+/* Decode one frame into `frame`. The caller owns the frame buffer and must
+ * unref it before reuse. Returns 1 when a frame was produced. */
+static int decode_next_into(AVFrame *frame, double *out_pts)
 {
     AVPacket *pkt = av_packet_alloc();
     if (!pkt) {
@@ -125,14 +145,9 @@ static int decode_next_frame(void)
 
     while (1) {
         /* Try draining any buffered frame from the decoder first. */
-        int ret = avcodec_receive_frame(g_codec_ctx, g_frame);
+        int ret = avcodec_receive_frame(g_codec_ctx, frame);
         if (ret == 0) {
-            g_have_frame = 1;
-            if (g_frame->pts == AV_NOPTS_VALUE) {
-                g_frame_pts = (double)g_frame_index / g_frame_rate;
-            } else {
-                g_frame_pts = (double)g_frame->pts * g_stream_tb;
-            }
+            frame_pts(frame, out_pts);
             g_frame_index++;
             av_packet_free(&pkt);
             return 1;
@@ -145,15 +160,10 @@ static int decode_next_frame(void)
         while (av_read_frame(g_fmt_ctx, pkt) >= 0) {
             if (pkt->stream_index == g_video_stream) {
                 if (avcodec_send_packet(g_codec_ctx, pkt) == 0) {
-                    ret = avcodec_receive_frame(g_codec_ctx, g_frame);
+                    ret = avcodec_receive_frame(g_codec_ctx, frame);
                     if (ret == 0) {
-                        g_have_frame = 1;
+                        frame_pts(frame, out_pts);
                         g_frame_index++;
-                        if (g_frame->pts == AV_NOPTS_VALUE) {
-                            g_frame_pts = (double)g_frame_index / g_frame_rate;
-                        } else {
-                            g_frame_pts = (double)g_frame->pts * g_stream_tb;
-                        }
                         av_packet_free(&pkt);
                         return 1;
                     }
@@ -164,14 +174,9 @@ static int decode_next_frame(void)
 
         /* No more packets: flush the decoder. */
         avcodec_send_packet(g_codec_ctx, NULL);
-        ret = avcodec_receive_frame(g_codec_ctx, g_frame);
+        ret = avcodec_receive_frame(g_codec_ctx, frame);
         if (ret == 0) {
-            g_have_frame = 1;
-            if (g_frame->pts == AV_NOPTS_VALUE) {
-                g_frame_pts = (double)g_frame_index / g_frame_rate;
-            } else {
-                g_frame_pts = (double)g_frame->pts * g_stream_tb;
-            }
+            frame_pts(frame, out_pts);
             g_frame_index++;
             av_packet_free(&pkt);
             return 1;
@@ -180,8 +185,13 @@ static int decode_next_frame(void)
     }
 
     av_packet_free(&pkt);
-    g_have_frame = 0;
     return 0;
+}
+
+static void convert_frame(AVFrame *src, AVFrame *dst)
+{
+    sws_scale(g_sws_ctx, (const uint8_t * const *)src->data, src->linesize, 0,
+              g_codec_ctx->height, dst->data, dst->linesize);
 }
 
 int video_open(const char *path, SDL_Renderer *renderer)
@@ -341,13 +351,17 @@ int video_open(const char *path, SDL_Renderer *renderer)
 
     g_frame = av_frame_alloc();
     g_rgb_frame = av_frame_alloc();
-    if (!g_frame || !g_rgb_frame) {
+    g_next_frame = av_frame_alloc();
+    g_next_rgb = av_frame_alloc();
+    if (!g_frame || !g_rgb_frame || !g_next_frame || !g_next_rgb) {
         snprintf(g_last_error, sizeof(g_last_error), "av_frame_alloc failed");
         video_close();
         return -1;
     }
 
     if (av_image_alloc(g_rgb_frame->data, g_rgb_frame->linesize,
+                       g_codec_ctx->width, g_codec_ctx->height, AV_PIX_FMT_RGBA, 1) < 0 ||
+        av_image_alloc(g_next_rgb->data, g_next_rgb->linesize,
                        g_codec_ctx->width, g_codec_ctx->height, AV_PIX_FMT_RGBA, 1) < 0) {
         snprintf(g_last_error, sizeof(g_last_error), "av_image_alloc failed");
         video_close();
@@ -368,11 +382,29 @@ int video_open(const char *path, SDL_Renderer *renderer)
 
     /* Decode the first frame so the texture can be created immediately. */
     g_frame_index = 0;
-    g_have_frame = decode_next_frame();
+    g_have_next = 0;
+    g_rgb_ready = 0;
+    g_have_frame = decode_next_into(g_frame, &g_frame_pts);
 
     g_open = 1;
     g_last_error[0] = '\0';
     return 0;
+}
+
+/* Decode and convert the following frame while the current one is on screen,
+ * after the frame has been presented. This keeps the expensive Theora decode
+ * and YUV->RGBA conversion off the next frame's deadline. */
+void video_prefetch(void)
+{
+    if (!g_open || !g_have_frame || g_have_next) {
+        return;
+    }
+    av_frame_unref(g_next_frame);
+    if (!decode_next_into(g_next_frame, &g_next_pts)) {
+        return;
+    }
+    convert_frame(g_next_frame, g_next_rgb);
+    g_have_next = 1;
 }
 
 int video_set_time(double t)
@@ -384,23 +416,39 @@ int video_set_time(double t)
         return -1;
     }
 
-    /* Advance the decode pointer until the current frame's pts reaches t.
-     * Since song_time advances monotonically during the ending, each frame
-     * is decoded exactly once. Audio packets encountered are queued. */
+    /* Advance until the current frame's pts reaches t. The normal path swaps
+     * in the already-decoded lookahead frame; only a time jump decodes on the
+     * spot. At end of stream the last frame stays visible until duration. */
     while (g_have_frame && g_frame_pts < t) {
-        av_frame_unref(g_frame);
-        if (!decode_next_frame()) {
-            break;
+        if (!g_have_next) {
+            av_frame_unref(g_next_frame);
+            if (!decode_next_into(g_next_frame, &g_next_pts)) {
+                break;
+            }
+            convert_frame(g_next_frame, g_next_rgb);
+            g_have_next = 1;
         }
+        AVFrame *frame_swap = g_frame;
+        g_frame = g_next_frame;
+        g_next_frame = frame_swap;
+        AVFrame *rgb_swap = g_rgb_frame;
+        g_rgb_frame = g_next_rgb;
+        g_next_rgb = rgb_swap;
+        double pts_swap = g_frame_pts;
+        g_frame_pts = g_next_pts;
+        g_next_pts = pts_swap;
+        g_have_next = 0;
+        g_rgb_ready = 1;
     }
 
     if (!g_have_frame) {
         return -1;
     }
 
-    /* YUV420P -> RGBA. */
-    sws_scale(g_sws_ctx, (const uint8_t * const *)g_frame->data, g_frame->linesize, 0,
-              g_codec_ctx->height, g_rgb_frame->data, g_rgb_frame->linesize);
+    if (!g_rgb_ready) {
+        convert_frame(g_frame, g_rgb_frame);
+        g_rgb_ready = 1;
+    }
 
     /* Create the streaming texture on first use, then refresh it.
      * NOTE: SDL_PIXELFORMAT_ABGR8888 on little-endian (Switch ARM) expects
@@ -777,9 +825,21 @@ void video_close(void)
         g_sws_ctx = NULL;
     }
     if (g_rgb_frame) {
+        av_freep(&g_rgb_frame->data[0]);
         av_frame_free(&g_rgb_frame);
         g_rgb_frame = NULL;
     }
+    if (g_next_frame) {
+        av_frame_free(&g_next_frame);
+        g_next_frame = NULL;
+    }
+    if (g_next_rgb) {
+        av_freep(&g_next_rgb->data[0]);
+        av_frame_free(&g_next_rgb);
+        g_next_rgb = NULL;
+    }
+    g_have_next = 0;
+    g_rgb_ready = 0;
     if (g_frame) {
         av_frame_free(&g_frame);
         g_frame = NULL;
@@ -821,6 +881,9 @@ void video_close(void)
     g_duration = 0.0;
     g_open = 0;
     g_have_frame = 0;
+    g_have_next = 0;
+    g_rgb_ready = 0;
+    g_next_pts = 0.0;
     g_frame_pts = 0.0;
     g_stream_tb = 0.0;
     g_frame_index = 0;

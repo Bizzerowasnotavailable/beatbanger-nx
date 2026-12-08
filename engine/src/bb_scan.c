@@ -116,17 +116,15 @@ static int ogg_ok(const char *path)
  * Godot build embeds its version string hundreds of megabytes into the exe,
  * and reading that on a console SD card is pure boot-time waste. */
 
-static int build_level(bb_arena *arena, bb_arena *scratch, const char *root, const char *pack, const char *name,
-                       bb_level *out)
+static int build_level_dir(bb_arena *arena, bb_arena *scratch, const char *root, const char *id,
+                           const char *logical_dir, const char *level_dir, bb_level *out)
 {
     char msg[SCAN_PATH_MAX + 64];
-    snprintf(msg, sizeof(msg), "build %s/%s", pack, name);
+    snprintf(msg, sizeof(msg), "build %s", logical_dir);
     bb_scan_trace(msg);
 
-    char level_dir[SCAN_PATH_MAX];
     char path[SCAN_PATH_MAX];
     char meta_path[SCAN_PATH_MAX];
-    snprintf(level_dir, sizeof(level_dir), "%s/%s/%s", root, pack, name);
     snprintf(path, sizeof(path), "%s/config/notes.cfg", level_dir);
     snprintf(meta_path, sizeof(meta_path), "%s/config/meta.cfg", level_dir);
     int has_notes = file_exists(path);
@@ -135,10 +133,10 @@ static int build_level(bb_arena *arena, bb_arena *scratch, const char *root, con
     }
 
     memset(out, 0, sizeof(*out));
-    out->id = bb_strdup(arena, name);
+    out->id = bb_strdup(arena, id);
     out->root = bb_strdup(arena, root);
-    out->dir = bb_aprintf(arena, "%s/%s", pack, name);
-    out->title = bb_strdup(arena, name);
+    out->dir = bb_strdup(arena, logical_dir);
+    out->title = bb_strdup(arena, id);
     out->character = "";
     out->color[0] = 245;
     out->color[1] = 245;
@@ -153,7 +151,7 @@ static int build_level(bb_arena *arena, bb_arena *scratch, const char *root, con
     const char *song_name = "";
     bb_value *meta = bb_load_config(scratch, meta_path);
     if (meta) {
-        out->title = bb_strdup(arena, bb_vstr(bb_obj_get(meta, "level_name"), name));
+        out->title = bb_strdup(arena, bb_vstr(bb_obj_get(meta, "level_name"), id));
         out->character = bb_strdup(arena, bb_vstr(bb_obj_get(meta, "character"), ""));
         out->coming_soon = bb_vnum(bb_obj_get(meta, "coming_soon"), 0.0) != 0.0;
         out->order = bb_vint(bb_obj_get(meta, "level_index"), 1000);
@@ -233,6 +231,16 @@ static int build_level(bb_arena *arena, bb_arena *scratch, const char *root, con
     return out->chart_count > 0;
 }
 
+static int build_level(bb_arena *arena, bb_arena *scratch, const char *root, const char *pack, const char *name,
+                       bb_level *out)
+{
+    char level_dir[SCAN_PATH_MAX];
+    char logical[SCAN_PATH_MAX];
+    snprintf(level_dir, sizeof(level_dir), "%s/%s/%s", root, pack, name);
+    snprintf(logical, sizeof(logical), "%s/%s", pack, name);
+    return build_level_dir(arena, scratch, root, name, logical, level_dir, out);
+}
+
 static int count_levels(const char *root)
 {
     int count = 0;
@@ -270,6 +278,117 @@ static int count_levels(const char *root)
     return count;
 }
 
+/* A mod level is any folder with a normal config/meta.cfg or notes.cfg. */
+static int has_level_files(const char *dir)
+{
+    char probe[SCAN_PATH_MAX];
+    snprintf(probe, sizeof(probe), "%s/config/notes.cfg", dir);
+    if (file_exists(probe)) {
+        return 1;
+    }
+    snprintf(probe, sizeof(probe), "%s/config/meta.cfg", dir);
+    return file_exists(probe);
+}
+
+/* Mods live beside data/: mods/<mod>/default/config/notes.cfg for 2.x packs,
+ * or mods/<mod>/config/notes.cfg for a flat mod. */
+static int count_mod_levels(const char *mods_root)
+{
+    DIR *mods = opendir(mods_root);
+    if (!mods) {
+        return 0;
+    }
+    int count = 0;
+    struct dirent *mod;
+    while ((mod = readdir(mods)) != NULL) {
+        if (mod->d_name[0] == '.') {
+            continue;
+        }
+        char mod_path[SCAN_PATH_MAX];
+        snprintf(mod_path, sizeof(mod_path), "%s/%s", mods_root, mod->d_name);
+        if (has_level_files(mod_path)) {
+            count++;
+            continue;
+        }
+        DIR *levels = opendir(mod_path);
+        if (!levels) {
+            continue;
+        }
+        struct dirent *level;
+        while ((level = readdir(levels)) != NULL) {
+            if (level->d_name[0] == '.') {
+                continue;
+            }
+            char level_path[SCAN_PATH_MAX];
+            snprintf(level_path, sizeof(level_path), "%s/%s", mod_path, level->d_name);
+            if (has_level_files(level_path)) {
+                count++;
+            }
+        }
+        closedir(levels);
+    }
+    closedir(mods);
+    return count;
+}
+
+static void collect_mod_levels(bb_arena *arena, bb_arena *scratch, const char *root, const char *mods_root,
+                               bb_install *out, int capacity)
+{
+    DIR *mods = opendir(mods_root);
+    if (!mods) {
+        return;
+    }
+    struct dirent *mod;
+    while ((mod = readdir(mods)) != NULL && out->level_count < capacity) {
+        if (mod->d_name[0] == '.') {
+            continue;
+        }
+        char mod_path[SCAN_PATH_MAX];
+        snprintf(mod_path, sizeof(mod_path), "%s/%s", mods_root, mod->d_name);
+
+        char logical[SCAN_PATH_MAX];
+        if (has_level_files(mod_path)) {
+            snprintf(logical, sizeof(logical), "mods/%s", mod->d_name);
+            bb_level parsed;
+            bb_arena_reset(scratch);
+            if (build_level_dir(arena, scratch, root, mod->d_name, logical, mod_path, &parsed)) {
+                out->levels[out->level_count++] = parsed;
+            }
+            continue;
+        }
+
+        DIR *levels = opendir(mod_path);
+        if (!levels) {
+            continue;
+        }
+        struct dirent *level;
+        while ((level = readdir(levels)) != NULL && out->level_count < capacity) {
+            if (level->d_name[0] == '.') {
+                continue;
+            }
+            char level_path[SCAN_PATH_MAX];
+            snprintf(level_path, sizeof(level_path), "%s/%s", mod_path, level->d_name);
+            if (!has_level_files(level_path)) {
+                continue;
+            }
+            char id[SCAN_PATH_MAX];
+            if (strcmp(level->d_name, "default") == 0) {
+                snprintf(id, sizeof(id), "%s", mod->d_name);
+            } else {
+                snprintf(id, sizeof(id), "%s/%s", mod->d_name, level->d_name);
+            }
+            snprintf(logical, sizeof(logical), "mods/%s/%s", mod->d_name, level->d_name);
+            bb_level parsed;
+            bb_arena_reset(scratch);
+            if (build_level_dir(arena, scratch, root, id, logical, level_path, &parsed)) {
+                out->levels[out->level_count++] = parsed;
+            }
+        }
+        closedir(levels);
+    }
+    closedir(mods);
+}
+
 static int compare_level_order(const void *left, const void *right)
 {
     const bb_level *a = (const bb_level *)left;
@@ -280,11 +399,14 @@ static int compare_level_order(const void *left, const void *right)
     return 0;
 }
 
-static int collect_levels(bb_arena *arena, bb_install *out)
+static int collect_levels(bb_arena *arena, bb_install *out, const char *mods_root, const char *mods_base)
 {
     char msg[SCAN_PATH_MAX + 64];
-    int capacity = count_levels(out->root);
-    snprintf(msg, sizeof(msg), "count_levels(%s)=%d", out->root, capacity);
+    int data_capacity = count_levels(out->root);
+    int mod_capacity = count_mod_levels(mods_root);
+    int capacity = data_capacity + mod_capacity;
+    snprintf(msg, sizeof(msg), "count_levels(%s)=%d mods(%s)=%d", out->root, data_capacity, mods_root,
+             mod_capacity);
     bb_scan_trace(msg);
     if (capacity <= 0) {
         return 0;
@@ -345,6 +467,7 @@ static int collect_levels(bb_arena *arena, bb_install *out)
         }
     }
     closedir(packs);
+    collect_mod_levels(arena, &scratch, mods_base, mods_root, out, capacity);
     bb_arena_destroy(&scratch);
     return out->level_count;
 }
@@ -406,7 +529,18 @@ int bb_scan_install(bb_arena *arena, bb_install *out, const char *const *search_
         bb_scan_trace("root strdup failed");
         return BB_SCAN_NO_DATA;
     }
-    if (collect_levels(arena, out) <= 0) {
+
+    /* Mods sit next to data/: strip a trailing /data from the chosen tree. */
+    char base[SCAN_PATH_MAX];
+    snprintf(base, sizeof(base), "%s", chosen);
+    size_t base_len = strlen(base);
+    if (base_len > 5 && strcmp(base + base_len - 5, "/data") == 0) {
+        base[base_len - 5] = '\0';
+    }
+    char mods_root[SCAN_PATH_MAX];
+    snprintf(mods_root, sizeof(mods_root), "%s/mods", base);
+
+    if (collect_levels(arena, out, mods_root, base) <= 0) {
         bb_scan_trace("no levels collected");
         return BB_SCAN_NO_DATA;
     }

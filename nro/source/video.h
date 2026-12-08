@@ -22,6 +22,9 @@ int video_open(const char *path, SDL_Renderer *renderer);
  * Returns 0 when a frame is ready, -1 when the clip has ended. */
 int video_set_time(double t);
 
+/* Decode and convert the next frame after the current one has been shown. */
+void video_prefetch(void);
+
 /* Open the climax audio decoder and SDL audio device. Call after video_open.
  * Returns 0 on success, -1 when there is no audio stream or the device
  * cannot be opened. */

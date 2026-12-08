@@ -13,7 +13,7 @@
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
   <img alt="status" src="https://img.shields.io/badge/status-stable-3fb950?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-6.1.3-cat?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-7.0.0-cat?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
 </p>
@@ -40,6 +40,10 @@ game rules, menus and rendering are rebuilt natively.
 ## Features
 
 * Finds your install on the SD card automatically; drag and drop is enough.
+* **Mod support:** reads Beat Banger 2.x mod packs from `sdmc:/switch/beatbanger/mods/` through the main-menu `MODS` browser.
+* Mod charts, songs, voice banks, sprites, backgrounds, cutscenes and videos use the same native engine as retail levels.
+* Modern mods open immediately; story progression still unlocks retail levels.
+* Lookahead video decoding keeps 24 fps mod climax videos smooth.
 * Title logo pulses on the same 110 BPM beat as the level carousel.
 * Reads charts, level metadata and songs from **your** copy.
 * Native 4-lane rhythm loop with judgement, combo, score, accuracy and four lives.
@@ -58,11 +62,11 @@ game rules, menus and rendering are rebuilt natively.
 
 ## Progression
 
-Core game complete: **19 of 25 milestones**. Remaining rows are optional retail
+Core game complete: **20 of 25 milestones**. Remaining rows are optional retail
 shell screens and hardware validation, not missing gameplay.
 
 ```
-███████████████████░░░░░░  76%   (19 of 25 milestones)
+████████████████████░░░░░  80%   (20 of 25 milestones)
 ```
 
 | # | Milestone | State |
@@ -88,7 +92,7 @@ shell screens and hardware validation, not missing gameplay.
 | 19 | Miss taunts and act/climax blink transitions | ✅ done |
 | 20 | Extras hub screen | 🔲 not started |
 | 21 | Shop | 🔲 not started |
-| 22 | Mod support | 🔲 not started |
+| 22 | Mod support (2.x mod packs, MODS tab) | ✅ done |
 | 23 | Achievements screen | 🔲 not started |
 | 24 | Complete main menu (all entries enabled) | 🔲 not started |
 | 25 | Real hardware boot test | 🔲 not started |
@@ -119,6 +123,26 @@ switch/beatbanger/Beat Banger/data/                  <- whole game folder
 switch/beatbanger/game/data/                         <- renamed folder
 switch/beatbanger/<pack>/<level>/config/notes.cfg    <- bare data copy
 ```
+
+## Mods
+
+Beat Banger **2.x mod packs** are supported. Put each extracted pack at:
+
+```
+sdmc:/switch/beatbanger/mods/<mod name>/
+```
+
+The pack normally contains `act.cfg` and a level folder such as
+`default/config/notes.cfg`. Open `MODS` from the main menu. Every detected mod
+level is listed with its thumbnail, title, character, chart count and note
+count. Mods are always unlocked and do not affect retail progression.
+
+Mods use the normal engine: charts, songs, `trigger_voice` banks, sprite sheets,
+backgrounds, shutter/climax audio, cutscenes and `.ogv` videos. Extra level
+folders inside one mod pack are picked up too.
+
+Legacy mods with a top-level `chart.cfg` (for example old 1.x packs) are not
+read yet. This project ships no mod content; install your own mods.
 
 The boot log is written to `sdmc:/switch/beatbanger-nx.log` and lists the paths
 that were probed.
