@@ -13,7 +13,7 @@
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=for-the-badge&logo=github&color=e0a020">
   </a>
   <img alt="status" src="https://img.shields.io/badge/status-stable-3fb950?style=for-the-badge">
-  <img alt="version" src="https://img.shields.io/badge/version-7.0.0-cat?style=for-the-badge">
+  <img alt="version" src="https://img.shields.io/badge/version-7.1.1-cat?style=for-the-badge">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo_Switch-e60012?style=for-the-badge&logo=nintendoswitch&logoColor=white">
   <img alt="engine language" src="https://img.shields.io/badge/engine-C99-00599C?style=for-the-badge&logo=c&logoColor=white">
 </p>
@@ -57,7 +57,7 @@ game rules, menus and rendering are rebuilt natively.
 * Miss taunts, act-transition blinks, pause with 3-2-1 resume, per-level splash with a bottom-left loading bar.
 * Sequential level unlocks: only the first Cathy is open on a fresh save; clearing a level opens the next.
 * Settings overlay with AUDIO, GAMEPLAY, CONTROLS, DEV and TOYS sections.
-  Volumes apply live; controller bindings save immediately; DEV can unlock every level.
+  Volumes apply live; controller bindings save immediately; DEV can unlock every level or enable STREAMER MODE, which hides gameplay art and climax videos while keeping the note HUD.
 * Global (S)EXP ranks and progress persist on the SD card.
 
 ## Progression

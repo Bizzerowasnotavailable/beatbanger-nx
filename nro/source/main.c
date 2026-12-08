@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "7.0.0"
+#define BB_VERSION   "7.1.1"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -115,6 +115,7 @@ typedef struct {
     int botplay;     /* OPTIONS: the game scores every note itself */
     int skip_ending; /* OPTIONS: start at the last 4 notes, straight to the climax */
     int skip_cutscenes; /* OPTIONS: jump over the pre and post photo panels */
+    int streamer_mode; /* DEV: skip climax videos, keep the sprite fallback */
     int menu_index;
     int mod_index; /* selected row in the main-menu MODS browser */
 
@@ -238,6 +239,7 @@ static const char *g_legacy_progress_path = "sdmc:/switch/beatbanger-nx.progress
  *   botplay=0
  *   skip_ending=0
  *   skip_cutscenes=0
+ *   streamer_mode=0
  *
  * It is read once at boot and rewritten whenever something changes, so the
  * settings survive a reboot the way the retail options do. */
@@ -253,6 +255,7 @@ static void settings_save(const app *a)
     fprintf(handle, "botplay=%d\n", a->botplay ? 1 : 0);
     fprintf(handle, "skip_ending=%d\n", a->skip_ending ? 1 : 0);
     fprintf(handle, "skip_cutscenes=%d\n", a->skip_cutscenes ? 1 : 0);
+    fprintf(handle, "streamer_mode=%d\n", a->streamer_mode ? 1 : 0);
     fprintf(handle, "master_volume=%d\n", a->master_volume);
     fprintf(handle, "music_volume=%d\n", a->music_volume);
     fprintf(handle, "sfx_volume=%d\n", a->sfx_volume);
@@ -299,6 +302,8 @@ static void settings_load(app *a)
             a->skip_ending = value != 0;
         } else if (sscanf(line, "skip_cutscenes=%d", &value) == 1) {
             a->skip_cutscenes = value != 0;
+        } else if (sscanf(line, "streamer_mode=%d", &value) == 1) {
+            a->streamer_mode = value != 0;
         } else if (sscanf(line, "master_volume=%d", &value) == 1) {
             a->master_volume = value;
         } else if (sscanf(line, "music_volume=%d", &value) == 1) {
@@ -354,8 +359,8 @@ static void settings_load(app *a)
     audio_set_volume(AUDIO_VOL_MUSIC, a->music_volume);
     audio_set_volume(AUDIO_VOL_SFX, a->sfx_volume);
     audio_set_volume(AUDIO_VOL_VOICE, a->voice_volume);
-    blog("settings: exp=%d scroll=%d botplay=%d skip=%d cutscenes=%d", g_exp, a->scroll_side,
-         a->botplay, a->skip_ending, a->skip_cutscenes);
+    blog("settings: exp=%d scroll=%d botplay=%d skip=%d cutscenes=%d streamer=%d", g_exp,
+         a->scroll_side, a->botplay, a->skip_ending, a->skip_cutscenes, a->streamer_mode);
 }
 
 static void progress_award(app *a, int amount)
@@ -1445,7 +1450,7 @@ static void update_play(app *a)
             a->sprites.frozen = 0;
             audio_set_muffled(0);
         }
-        if (a->ending_clip[0] && video_open(a->ending_clip, a->renderer) == 0) {
+        if (a->ending_clip[0] && !a->streamer_mode && video_open(a->ending_clip, a->renderer) == 0) {
             a->ending_video = 1;
             blog("ending: chart over at %.2f, playing climax video %.2fs clip=%s",
                  a->song_time, video_duration(), a->ending_clip);
@@ -1462,8 +1467,12 @@ static void update_play(app *a)
             if (a->ending_sfx) {
                 audio_sfx_play(BB_SFX_CLIMAX);
             }
-            blog("ending: chart over at %.2f, video_open failed for %s (%s), falling back to sprite loop",
-                 a->song_time, a->ending_clip, video_last_error());
+            if (a->streamer_mode) {
+                blog("ending: streamer mode, skipping video for %s", a->ending_clip);
+            } else {
+                blog("ending: chart over at %.2f, video_open failed for %s (%s), falling back to sprite loop",
+                     a->song_time, a->ending_clip, video_last_error());
+            }
             /* Fallback: keep the last sheet cycling until the results show. */
             double cycle = 0.75;
             int loop = a->sprites.loop_index;
@@ -1534,7 +1543,13 @@ static void draw_play(app *a)
     }
 
     double sprite_time = a->frozen ? a->freeze_time : a->song_time;
-    bb_sprites_draw(&a->sprites, r, sprite_time, SCREEN_W, SCREEN_H);
+    if (!a->streamer_mode) {
+        bb_sprites_draw(&a->sprites, r, sprite_time, SCREEN_W, SCREEN_H);
+    } else {
+        /* Streamer mode: keep the note lanes and HUD, hide the level art. */
+        fill(r, 0, 0, SCREEN_W, SCREEN_H, COL_BG);
+        draw_text_centered(r, SCREEN_W / 2, 48, 1, "STREAMER MODE", COL_DIM);
+    }
     if (a->sprites.transitions != a->seen_scene_transitions) {
         a->seen_scene_transitions = a->sprites.transitions;
         a->scene_flash_at = now_seconds();
@@ -2519,7 +2534,7 @@ static int settings_rows(int section)
     case 1:
         return 2;
     case 3:
-        return 3; /* skip ending, botplay, unlock all */
+        return 4; /* skip ending, botplay, streamer mode, unlock all */
     case 2:
         return 5; /* four lanes + pause */
     default:
@@ -2713,8 +2728,9 @@ static void draw_options(app *a)
         }
         draw_text(r, cx, 590, 1, "A STARTS A REBIND. IT SAVES IMMEDIATELY.", dim);
     } else if (a->settings_section == 3) {
-        static const char *const labels[3] = { "SKIP TO ENDING", "BOTPLAY", "UNLOCK ALL" };
-        for (int i = 0; i < 3; i++) {
+        static const char *const labels[4] = { "SKIP TO ENDING", "BOTPLAY", "STREAMER MODE",
+                                               "UNLOCK ALL" };
+        for (int i = 0; i < 4; i++) {
             int y = 310 + i * 64;
             if (i == a->settings_row) {
                 fill(r, px + 14, y - 10, pw - 28, 46, (SDL_Color){ 34, 34, 42, 255 });
@@ -2725,6 +2741,8 @@ static void draw_options(app *a)
                 snprintf(text, sizeof(text), "%s", a->skip_ending ? "ON" : "OFF");
             } else if (i == 1) {
                 snprintf(text, sizeof(text), "%s", a->botplay ? "ON" : "OFF");
+            } else if (i == 2) {
+                snprintf(text, sizeof(text), "%s", a->streamer_mode ? "ON" : "OFF");
             } else {
                 snprintf(text, sizeof(text), "%d LEVELS", a->install.level_count);
             }
@@ -3144,6 +3162,11 @@ int main(int argc, char **argv)
                     } else if (a.settings_row == 1) {
                         if (left || right || confirm) {
                             a.botplay = !a.botplay;
+                            changed = 1;
+                        }
+                    } else if (a.settings_row == 2) {
+                        if (left || right || confirm) {
+                            a.streamer_mode = !a.streamer_mode;
                             changed = 1;
                         }
                     } else if (confirm && a.unlocked_levels < a.install.level_count) {

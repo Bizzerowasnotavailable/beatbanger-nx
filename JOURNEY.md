@@ -3,6 +3,19 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 7.1.1: streamer mode hides gameplay art
+
+* **Play view**: STREAMER MODE now skips the sprite sheet and background
+  layers. Note lanes, judgement and HUD still draw over a plain background.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.1.1`. Released.
+
+## 2026-12-08 — 7.1.0: streamer mode
+
+* **DEV option**: `STREAMER MODE` skips climax video playback and uses the
+  normal sprite-loop fallback. Dedicated per-level climax audio still plays.
+* **Persisted**: `streamer_mode=0/1` is stored in `sdmc:/switch/beatbanger-nx.txt`.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.1.0`. Not released.
+
 ## 2026-12-08 — 7.0.0: mod support
 
 * **Mod packs**: `sdmc:/switch/beatbanger/mods/` is scanned next to `data/`.
