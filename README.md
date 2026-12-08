@@ -16,7 +16,7 @@
   <a href="https://github.com/Bizzerowasnotavailable/beatbanger-nx/stargazers">
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=flat-square&logo=github&color=e0a020">
   </a>
-  <img alt="version" src="https://img.shields.io/badge/version-7.3.0-e0a020?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-7.4.0-e0a020?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo%20Switch-e60012?style=flat-square">
   <img alt="language" src="https://img.shields.io/badge/language-C99-00599C?style=flat-square">
 </p>

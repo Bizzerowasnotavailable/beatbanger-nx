@@ -34,6 +34,11 @@ static void add_hit(bb_state *state, int judgement, double weight, int score)
     state->score += score;
     state->accuracy += weight;
     state->accuracy_max += 1.0;
+    /* Every landed note gives one heart back, up to the starting amount.
+     * Hearts at full do not stack: no banked lives. */
+    if (state->lives < BB_LIVES) {
+        state->lives++;
+    }
     if (judgement == BB_JUDGE_PERFECT || judgement == BB_JUDGE_GREAT || judgement == BB_JUDGE_GOOD) {
         state->combo++;
         if (state->combo > state->max_combo) {

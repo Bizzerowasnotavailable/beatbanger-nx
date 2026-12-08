@@ -21,7 +21,7 @@ INCLUDES    := ../engine/include
 
 APP_TITLE   := Beat Banger NX
 APP_AUTHOR  := beatbanger-nx contributors
-APP_VERSION := 7.3.0
+APP_VERSION := 7.4.0
 
 # 256x256 crop of the SteamGridDB grid logo, supplied by the project owner as
 # fair use. The only game artwork in this repository.

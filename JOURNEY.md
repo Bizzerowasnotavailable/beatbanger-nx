@@ -3,6 +3,13 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 7.4.0: hit notes restore hearts
+
+* **Hearts**: every landed note (PERFECT, GREAT, GOOD or BAD) restores one
+  heart, up to the starting four. Missing a note still costs one heart, and
+  hearts do not stack at full: no banked lives above four.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.4.0`.
+
 ## 2026-12-08 — 7.3.0: achievement unlock popup
 
 * **Toast**: unlocking an achievement queues a top-center card with the name
