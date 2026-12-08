@@ -179,7 +179,8 @@ static void mix(void *userdata, Uint8 *stream, int len)
             if (g_sfx[s].cursor < g_sfx[s].frames) {
                 int left = g_sfx[s].data[g_sfx[s].cursor * 2];
                 int right = g_sfx[s].data[g_sfx[s].cursor * 2 + 1];
-                sample += (left + right) / 2 * sfx_gain / 100;
+                int gain = s == BB_SFX_CLIMAX ? voice_gain : sfx_gain;
+                sample += (left + right) / 2 * gain / 100;
                 g_sfx[s].cursor++;
             } else {
                 g_sfx[s].active = 0;

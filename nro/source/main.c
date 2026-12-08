@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "6.1.0"
+#define BB_VERSION   "6.1.1"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -143,6 +143,7 @@ typedef struct {
     double ending_song;
     int ending_video; /* climax .ogv is playing instead of the sprite loop */
     char ending_clip[PATH_MAX_LEN]; /* path to the climax clip, if any */
+    int ending_sfx;                /* level has a dedicated climax .ogg */
     int cursor;
     int result_counted; /* the run's EXP has already been awarded */
     int last_judgement;
@@ -858,6 +859,47 @@ static int find_menu_music(app *a)
 
 /* Base-pack UI and game-state sounds: menu move/confirm, game over, level
  * start and the shutter used by every blink transition. */
+static void path_join(char *out, size_t size, const char *dir, const char *name)
+{
+    size_t dir_len = strlen(dir);
+    if (dir_len >= size) {
+        dir_len = size - 1;
+    }
+    memcpy(out, dir, dir_len);
+    size_t name_len = strlen(name);
+    if (dir_len + name_len >= size) {
+        name_len = size - dir_len - 1;
+    }
+    memcpy(out + dir_len, name, name_len);
+    out[dir_len + name_len] = '\0';
+}
+
+/* First .ogg in the level audio folder whose name mentions climax. */
+static int find_level_climax(const char *level_dir, char *out, size_t size)
+{
+    char dir[PATH_MAX_LEN];
+    path_join(dir, sizeof(dir), level_dir, "/audio");
+    DIR *handle = opendir(dir);
+    if (!handle) {
+        return 0;
+    }
+    int found = 0;
+    struct dirent *entry;
+    while (!found && (entry = readdir(handle)) != NULL) {
+        const char *name = entry->d_name;
+        const char *ext = strrchr(name, '.');
+        if (!strstr(name, "climax") || !ext || strcmp(ext, ".ogg") != 0) {
+            continue;
+        }
+        char full[PATH_MAX_LEN];
+        path_join(full, sizeof(full), dir, "/");
+        path_join(out, size, full, name);
+        found = 1;
+    }
+    closedir(handle);
+    return found;
+}
+
 static void load_base_sfx(app *a)
 {
     if (!a->install.root || !a->install.root[0]) {
@@ -941,6 +983,23 @@ static void start_level(app *a)
     bb_sprites_unload(&a->sprites);
     char level_dir[PATH_MAX_LEN];
     snprintf(level_dir, sizeof(level_dir), "%s/%s", level->root, level->dir);
+
+    /* Each level ships its own shutter. Climax clips normally carry their own
+     * Vorbis track; a dedicated climax .ogg wins when the level provides one. */
+    char level_sfx[PATH_MAX_LEN];
+    path_join(level_sfx, sizeof(level_sfx), level_dir, "/audio/sfx_shutter.ogg");
+    if (audio_sfx_load(BB_SFX_SHUTTER, level_sfx) != 0) {
+        path_join(level_sfx, sizeof(level_sfx), a->install.root, "/base/base_level/audio/sfx_shutter.ogg");
+        blog("sfx: level shutter missing, base -> %d", audio_sfx_load(BB_SFX_SHUTTER, level_sfx));
+    } else {
+        blog("sfx: level shutter %s", level_sfx);
+    }
+    a->ending_sfx = 0;
+    if (find_level_climax(level_dir, level_sfx, sizeof(level_sfx))) {
+        a->ending_sfx = audio_sfx_load(BB_SFX_CLIMAX, level_sfx) == 0;
+        blog("sfx: level climax %s -> %d", level_sfx, a->ending_sfx);
+    }
+
     int loops = bb_sprites_load(&a->sprites, &a->play_arena, a->renderer, level_dir);
     blog("sprites: loops=%d camera=%d bg=%d dir=%s", loops, a->sprites.keyframes.camera_count,
          a->sprites.keyframes.background_count, level_dir);
@@ -1259,13 +1318,19 @@ static void update_play(app *a)
             a->ending_video = 1;
             blog("ending: chart over at %.2f, playing climax video %.2fs clip=%s",
                  a->song_time, video_duration(), a->ending_clip);
-            if (video_audio_open() == 0) {
+            if (a->ending_sfx) {
+                audio_sfx_play(BB_SFX_CLIMAX);
+                blog("ending: level climax audio started");
+            } else if (video_audio_open() == 0) {
                 video_audio_start();
                 blog("ending: climax audio started");
             } else {
                 blog("ending: climax audio unavailable (no audio stream or device)");
             }
         } else {
+            if (a->ending_sfx) {
+                audio_sfx_play(BB_SFX_CLIMAX);
+            }
             blog("ending: chart over at %.2f, video_open failed for %s (%s), falling back to sprite loop",
                  a->song_time, a->ending_clip, video_last_error());
             /* Fallback: keep the last sheet cycling until the results show. */

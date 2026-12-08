@@ -20,6 +20,7 @@ enum {
     BB_SFX_GAME_OVER,
     BB_SFX_LEVEL_START,
     BB_SFX_SHUTTER,
+    BB_SFX_CLIMAX,
     BB_SFX_COUNT,
 };
 

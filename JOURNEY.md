@@ -3,6 +3,19 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 6.1.1: per-level shutter and climax audio
+
+* **Shutter**: `start_level` now loads `audio/sfx_shutter.ogg` from the level
+  itself, replacing the shared base clip. The base sound remains the fallback
+  when a level ships without one. Every act transition and the climax blink
+  use that level's shutter.
+* **Climax**: a level audio file whose name contains `climax` and ends in
+  `.ogg` is loaded and played through the voice bus when the ending cutscene
+  starts. Levels without a separate file keep the Vorbis track embedded in
+  their climax `.ogv`, as before. The dedicated file wins so the two never
+  play together.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `6.1.1`.
+
 ## 2026-12-08 — 6.1.0: base-pack sound effects
 
 * **One-shot mixer**: the SDL mixer now has a BB_SFX slot bank next to the
