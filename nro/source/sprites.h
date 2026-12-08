@@ -28,6 +28,9 @@ typedef struct {
     int end_loop;      /* chart is over: cycle the sheet without notes */
     double end_start;  /* clock value when the ending loop began */
     double end_cycle;  /* seconds for one full sheet cycle while ending */
+    int transitions;   /* scene switches after the first draw (loops/backgrounds) */
+    int loop_primed;
+    int background_primed;
     char status[192]; /* last sheet change, for the boot log */
 } bb_sprites;
 

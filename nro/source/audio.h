@@ -5,7 +5,17 @@
 #ifndef BB_AUDIO_H
 #define BB_AUDIO_H
 
+enum {
+    AUDIO_VOL_MASTER = 0,
+    AUDIO_VOL_MUSIC,
+    AUDIO_VOL_SFX,
+    AUDIO_VOL_VOICE,
+    AUDIO_VOL_COUNT,
+};
+
 int audio_init(void);
+void audio_set_volume(int channel, int percent);
+int audio_volume(int channel);
 int audio_load(const char *ogg_path);
 int audio_menu_load(const char *ogg_path);
 void audio_play(void);
@@ -19,8 +29,22 @@ void audio_hit(void);
 double audio_position(void);
 /* Lowpass the song while a miss is showing, so a dropped note is heard. */
 void audio_set_muffled(int on);
+
+/* Cutscene audio, mixed through the same device as the song. Begin clears the
+ * queue and silences the song track; append takes interleaved S16 stereo PCM
+ * at audio_rate(); end stops and clears it. */
+int audio_extra_begin(void);
+void audio_extra_append(const void *pcm, int bytes);
+void audio_extra_end(void);
 double audio_length(void);
 double audio_menu_length(void);
+
+/* One cutscene panel: every clip is decoded and mixed into a dedicated track
+ * that plays once and never touches the menu or song slot. */
+int audio_scene_load(const char *const *paths, int count);
+void audio_scene_play(void);
+void audio_scene_stop(void);
+double audio_scene_length(void);
 int audio_rate(void);
 int audio_channels(void);
 const char *audio_error(void);

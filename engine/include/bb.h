@@ -278,6 +278,8 @@ typedef struct {
     int note_count;
     int song_ok;             /* song exists and starts with an OggS header */
     int coming_soon;         /* meta.cfg marks this level as unreleased */
+    int order;               /* meta.cfg level_index: retail order inside its pack */
+    unsigned char color[3];  /* meta.cfg character colour, used by level select */
 } bb_level;
 
 typedef struct {

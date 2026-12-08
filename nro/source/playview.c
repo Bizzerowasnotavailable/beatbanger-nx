@@ -244,11 +244,18 @@ static void draw_judgement(SDL_Renderer *renderer, const bb_playview *view, int 
     if (view->last_judgement < 0 || view->last_judgement >= BB_JUDGE_COUNT || view->judgement_age > 0.55) {
         return;
     }
-    /* The original calls a miss "WHAT?" rather than "MISS". */
-    const char *name = view->last_judgement == BB_JUDGE_MISS ? "WHAT?" : bb_judge_name(view->last_judgement);
-    SDL_Color color = view->last_judgement == BB_JUDGE_MISS ? (SDL_Color){ 232, 90, 60, 255 } : PV_WHITE;
+    /* A lost life uses the retail taunt cycle (WHAT!/BOO!/HUH!/WHAT!), not
+     * the generic judgement word. */
+    const char *name = view->last_judgement == BB_JUDGE_MISS
+                           ? ((view->miss_word && view->miss_word[0]) ? view->miss_word : "WHAT!")
+                           : bb_judge_name(view->last_judgement);
+    SDL_Color color = view->last_judgement == BB_JUDGE_MISS ? (SDL_Color){ 232, 60, 60, 255 } : PV_WHITE;
     int fade = (int)(255.0 * (1.0 - view->judgement_age / 0.55));
-    if (fade < 60) {
+    if (view->last_judgement == BB_JUDGE_MISS) {
+        if (fade < 0) {
+            fade = 0;
+        }
+    } else if (fade < 60) {
         fade = 60;
     }
     color.a = (Uint8)fade;

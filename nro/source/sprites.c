@@ -170,6 +170,10 @@ void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_ti
 
     int background = bb_keyframes_background_index(kf, song_time);
     if (background != sprites->background_index) {
+        if (sprites->background_primed) {
+            sprites->transitions++;
+        }
+        sprites->background_primed = 1;
         if (sprites->background) {
             SDL_DestroyTexture(sprites->background);
             sprites->background = NULL;
@@ -185,6 +189,11 @@ void bb_sprites_draw(bb_sprites *sprites, SDL_Renderer *renderer, double song_ti
 
     int loop = bb_keyframes_loop_index(kf, song_time);
     if (loop != sprites->loop_index) {
+        /* A new act/sheet: tell the front end so it can blink over the load. */
+        if (sprites->loop_primed) {
+            sprites->transitions++;
+        }
+        sprites->loop_primed = 1;
         if (sprites->sheet) {
             SDL_DestroyTexture(sprites->sheet);
             sprites->sheet = NULL;

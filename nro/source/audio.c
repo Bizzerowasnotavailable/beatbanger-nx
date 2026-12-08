@@ -19,6 +19,8 @@
 
 #include "stb_vorbis.h"
 
+void bb_log(const char *fmt, ...);
+
 #define VOICES 6
 #define CLICK_MS 45
 
@@ -31,7 +33,9 @@ static SDL_AudioDeviceID g_device;
 static SDL_AudioSpec g_have;
 static track g_song;
 static track g_menu;
+static track g_scene; /* one cutscene panel, decoded on demand */
 static track *g_active;
+static int g_active_loops = 1;
 static Uint32 g_cursor;
 static Uint32 g_played_frames;
 static int g_ready;
@@ -42,6 +46,72 @@ static char g_error[240];
 
 static int g_muffled;
 static float g_lowpass;
+
+/* 0..100 faders from the settings screen. Master scales every bus; each bus
+ * also has its own level. Defaults are full volume so an old settings file
+ * without these keys behaves exactly like before. */
+static int g_vol_master = 100;
+static int g_vol_music = 100;
+static int g_vol_sfx = 100;
+static int g_vol_voice = 100;
+
+static int clamp_volume(int percent)
+{
+    if (percent < 0) {
+        return 0;
+    }
+    if (percent > 100) {
+        return 100;
+    }
+    return percent;
+}
+
+void audio_set_volume(int channel, int percent)
+{
+    percent = clamp_volume(percent);
+    switch (channel) {
+    case AUDIO_VOL_MASTER:
+        g_vol_master = percent;
+        break;
+    case AUDIO_VOL_MUSIC:
+        g_vol_music = percent;
+        break;
+    case AUDIO_VOL_SFX:
+        g_vol_sfx = percent;
+        break;
+    case AUDIO_VOL_VOICE:
+        g_vol_voice = percent;
+        break;
+    default:
+        break;
+    }
+}
+
+int audio_volume(int channel)
+{
+    switch (channel) {
+    case AUDIO_VOL_MASTER:
+        return g_vol_master;
+    case AUDIO_VOL_MUSIC:
+        return g_vol_music;
+    case AUDIO_VOL_SFX:
+        return g_vol_sfx;
+    case AUDIO_VOL_VOICE:
+        return g_vol_voice;
+    default:
+        return 100;
+    }
+}
+
+/* Cutscene PCM queued by the video player. It mixes through this same device
+ * (the Switch only gives us one reliably audible output) and silences the
+ * looping song while it is active, so the climax clip is heard on its own
+ * instead of under the track. */
+static short *g_extra;
+static Uint32 g_extra_frames;
+static Uint32 g_extra_capacity;
+static Uint32 g_extra_cursor;
+static int g_extra_on;
 
 static short g_click[CLICK_MS * 48];
 static int g_click_len;
@@ -73,15 +143,25 @@ static void mix(void *userdata, Uint8 *stream, int len)
     (void)userdata;
     short *out = (short *)stream;
     int frames = len / (int)sizeof(short) / (g_have.channels ? g_have.channels : 1);
+    int music_gain = (g_vol_master * g_vol_music + 50) / 100;
+    int sfx_gain = (g_vol_master * g_vol_sfx + 50) / 100;
+    int voice_gain = (g_vol_master * g_vol_voice + 50) / 100;
     for (int i = 0; i < frames; i++) {
         int sample = 0;
         if (g_active && g_cursor < g_active->frames) {
-            sample = g_active->data[g_cursor * 2];
+            int gain = g_active == &g_scene ? voice_gain : music_gain;
+            sample = g_extra_on ? 0 : g_active->data[g_cursor * 2] * gain / 100;
             g_cursor++;
             g_played_frames++;
-            if (g_cursor >= g_active->frames) {
+            if (g_cursor >= g_active->frames && g_active_loops) {
                 g_cursor = 0; /* loop: charts can outlast the track */
             }
+        }
+        if (g_extra_on && g_extra_cursor < g_extra_frames) {
+            int left = g_extra[g_extra_cursor * 2];
+            int right = g_extra[g_extra_cursor * 2 + 1];
+            sample += (left + right) / 2 * voice_gain / 100;
+            g_extra_cursor++;
         }
         for (int v = 0; v < VOICES; v++) {
             if (g_voice[v] < 0) {
@@ -89,7 +169,7 @@ static void mix(void *userdata, Uint8 *stream, int len)
             }
             int index = g_voice[v];
             if (index < g_click_len) {
-                sample += g_click[index];
+                sample += g_click[index] * sfx_gain / 100;
                 g_voice[v] = index + 1;
                 g_voice_age[v]++;
             }
@@ -162,11 +242,21 @@ void audio_unload(void)
     }
     free(g_song.data);
     free(g_menu.data);
+    free(g_scene.data);
+    free(g_extra);
+    g_extra = NULL;
+    g_extra_frames = 0;
+    g_extra_capacity = 0;
+    g_extra_cursor = 0;
+    g_extra_on = 0;
     g_song.data = NULL;
     g_song.frames = 0;
     g_menu.data = NULL;
     g_menu.frames = 0;
+    g_scene.data = NULL;
+    g_scene.frames = 0;
     g_active = NULL;
+    g_active_loops = 1;
     g_has_menu = 0;
     g_cursor = 0;
     g_played_frames = 0;
@@ -277,13 +367,14 @@ int audio_menu_load(const char *ogg_path)
     return 0;
 }
 
-static void start_track(track *selected)
+static void start_track(track *selected, int loops)
 {
     if (!selected || !selected->data || !g_ready) {
         return;
     }
     SDL_LockAudioDevice(g_device);
     g_active = selected;
+    g_active_loops = loops;
     g_cursor = 0;
     g_played_frames = 0;
     reset_voices();
@@ -297,13 +388,13 @@ static void start_track(track *selected)
 
 void audio_play(void)
 {
-    start_track(&g_song);
+    start_track(&g_song, 1);
 }
 
 void audio_menu_play(void)
 {
     if (g_has_menu) {
-        start_track(&g_menu);
+        start_track(&g_menu, 1);
     }
 }
 
@@ -312,6 +403,11 @@ void audio_stop(void)
     if (!g_ready) {
         return;
     }
+    SDL_LockAudioDevice(g_device);
+    g_extra_on = 0;
+    g_extra_cursor = 0;
+    g_extra_frames = 0;
+    SDL_UnlockAudioDevice(g_device);
     SDL_PauseAudioDevice(g_device, 1);
     g_playing = 0;
     g_paused = 0;
@@ -361,6 +457,77 @@ void audio_set_muffled(int on)
     g_muffled = on != 0;
 }
 
+/* Cutscene playback: the decoded clip is appended ahead of playback on the
+ * mixer's own thread, and the mixer stops advancing the song's samples while
+ * it is active (the clock still advances, so the video keeps its timing). */
+int audio_extra_begin(void)
+{
+    if (audio_init() != 0) {
+        return -1;
+    }
+    SDL_LockAudioDevice(g_device);
+    g_extra_on = 1;
+    g_extra_cursor = 0;
+    g_extra_frames = 0;
+    SDL_UnlockAudioDevice(g_device);
+    bb_log("mixer: extra begin, device %d Hz %d ch", g_have.freq, g_have.channels);
+    if (g_paused) {
+        g_paused = 0;
+    }
+    SDL_PauseAudioDevice(g_device, 0);
+    return 0;
+}
+
+void audio_extra_append(const void *pcm, int bytes)
+{
+    if (!g_ready || !pcm || bytes <= 0) {
+        return;
+    }
+    int frame_bytes = (int)sizeof(short) * 2;
+    Uint32 frames = (Uint32)bytes / (Uint32)frame_bytes;
+    if (frames == 0) {
+        return;
+    }
+    SDL_LockAudioDevice(g_device);
+    if (g_extra_frames + frames > g_extra_capacity) {
+        Uint32 capacity = g_extra_capacity ? g_extra_capacity : 48000u;
+        while (capacity < g_extra_frames + frames) {
+            capacity *= 2;
+        }
+        short *grown = (short *)realloc(g_extra, (size_t)capacity * 2 * sizeof(short));
+        if (!grown) {
+            SDL_UnlockAudioDevice(g_device);
+            return;
+        }
+        g_extra = grown;
+        g_extra_capacity = capacity;
+    }
+    memcpy(g_extra + g_extra_frames * 2, pcm, (size_t)frames * 2 * sizeof(short));
+    g_extra_frames += frames;
+    Uint32 cursor = g_extra_cursor;
+    Uint32 total = g_extra_frames;
+    SDL_UnlockAudioDevice(g_device);
+    static int appends = 0;
+    appends++;
+    if (appends == 1) {
+        bb_log("mixer: extra got %d bytes (%u frames)", bytes, frames);
+    } else if ((appends % 120) == 0) {
+        bb_log("mixer: extra %u/%u frames consumed", cursor, total);
+    }
+}
+
+void audio_extra_end(void)
+{
+    if (!g_ready) {
+        return;
+    }
+    SDL_LockAudioDevice(g_device);
+    g_extra_on = 0;
+    g_extra_cursor = 0;
+    g_extra_frames = 0;
+    SDL_UnlockAudioDevice(g_device);
+}
+
 double audio_position(void)
 {
     if (!g_active || !g_ready) {
@@ -394,6 +561,89 @@ double audio_menu_length(void)
         return 0.0;
     }
     return (double)g_menu.frames / (double)g_have.freq;
+}
+
+/* Decodes every clip of a cutscene panel and sums them into one scene track,
+ * so a line of dialogue and its sound effects play together. The scene track
+ * is separate from the menu and song slots and never loops: the panel is over
+ * when its audio ends. */
+int audio_scene_load(const char *const *paths, int count)
+{
+    if (audio_init() != 0) {
+        return -1;
+    }
+    short *mixed = NULL;
+    Uint32 mixed_frames = 0;
+
+    for (int i = 0; i < count; i++) {
+        Uint32 frames = 0;
+        short *data = decode_track(paths[i], &frames);
+        if (!data) {
+            continue;
+        }
+        if (frames > mixed_frames) {
+            short *grown = (short *)realloc(mixed, (size_t)frames * 2 * sizeof(short));
+            if (!grown) {
+                free(data);
+                break;
+            }
+            memset(grown + (size_t)mixed_frames * 2, 0,
+                   (size_t)(frames - mixed_frames) * 2 * sizeof(short));
+            mixed = grown;
+            mixed_frames = frames;
+        }
+        for (Uint32 s = 0; s < frames * 2; s++) {
+            int value = (int)mixed[s] + (int)data[s];
+            if (value > 32767) {
+                value = 32767;
+            } else if (value < -32768) {
+                value = -32768;
+            }
+            mixed[s] = (short)value;
+        }
+        free(data);
+    }
+
+    if (!mixed) {
+        return -1;
+    }
+    SDL_LockAudioDevice(g_device);
+    if (g_active == &g_scene) {
+        g_active = NULL;
+    }
+    free(g_scene.data);
+    g_scene.data = mixed;
+    g_scene.frames = mixed_frames;
+    SDL_UnlockAudioDevice(g_device);
+    return 0;
+}
+
+void audio_scene_play(void)
+{
+    if (g_scene.data) {
+        start_track(&g_scene, 0);
+    }
+}
+
+void audio_scene_stop(void)
+{
+    if (!g_ready) {
+        return;
+    }
+    SDL_LockAudioDevice(g_device);
+    if (g_active == &g_scene) {
+        g_active = NULL;
+        g_cursor = 0;
+    }
+    SDL_UnlockAudioDevice(g_device);
+}
+
+double audio_scene_length(void)
+{
+    if (!g_scene.data || g_have.freq <= 0) {
+        return 0.0;
+    }
+    return (double)g_scene.frames / (double)g_have.freq;
 }
 
 int audio_rate(void)

@@ -125,9 +125,12 @@ static int build_level(bb_arena *arena, bb_arena *scratch, const char *root, con
 
     char level_dir[SCAN_PATH_MAX];
     char path[SCAN_PATH_MAX];
+    char meta_path[SCAN_PATH_MAX];
     snprintf(level_dir, sizeof(level_dir), "%s/%s/%s", root, pack, name);
     snprintf(path, sizeof(path), "%s/config/notes.cfg", level_dir);
-    if (!file_exists(path)) {
+    snprintf(meta_path, sizeof(meta_path), "%s/config/meta.cfg", level_dir);
+    int has_notes = file_exists(path);
+    if (!has_notes && !file_exists(meta_path)) {
         return 0;
     }
 
@@ -137,6 +140,9 @@ static int build_level(bb_arena *arena, bb_arena *scratch, const char *root, con
     out->dir = bb_aprintf(arena, "%s/%s", pack, name);
     out->title = bb_strdup(arena, name);
     out->character = "";
+    out->color[0] = 245;
+    out->color[1] = 245;
+    out->color[2] = 250;
     out->song = "";
     out->chart_names = "";
     out->bpm = 128.0;
@@ -145,14 +151,37 @@ static int build_level(bb_arena *arena, bb_arena *scratch, const char *root, con
     }
 
     const char *song_name = "";
-    char meta_path[SCAN_PATH_MAX];
-    snprintf(meta_path, sizeof(meta_path), "%s/config/meta.cfg", level_dir);
     bb_value *meta = bb_load_config(scratch, meta_path);
     if (meta) {
         out->title = bb_strdup(arena, bb_vstr(bb_obj_get(meta, "level_name"), name));
         out->character = bb_strdup(arena, bb_vstr(bb_obj_get(meta, "character"), ""));
         out->coming_soon = bb_vnum(bb_obj_get(meta, "coming_soon"), 0.0) != 0.0;
+        out->order = bb_vint(bb_obj_get(meta, "level_index"), 1000);
+        const bb_value *color = bb_obj_get(meta, "color");
+        if (color && color->type == BB_V_OBJ) {
+            const bb_value *args = bb_obj_get(color, "__args");
+            double red = bb_vnum(bb_arr_at(args, 0), -1.0);
+            double green = bb_vnum(bb_arr_at(args, 1), -1.0);
+            double blue = bb_vnum(bb_arr_at(args, 2), -1.0);
+            if (red >= 0.0 && green >= 0.0 && blue >= 0.0) {
+                out->color[0] = (unsigned char)(red * 255.0 + 0.5);
+                out->color[1] = (unsigned char)(green * 255.0 + 0.5);
+                out->color[2] = (unsigned char)(blue * 255.0 + 0.5);
+            }
+        }
         song_name = bb_vstr(bb_obj_get(meta, "song_path"), "");
+    }
+
+    /* A meta-only folder is a coming-soon slot (Jasmine in Extras): keep it in
+     * the carousel as locked instead of dropping it from the section. */
+    if (!has_notes) {
+        if (out->coming_soon) {
+            out->chart_count = 0;
+            out->note_count = 0;
+            out->chart_names = "";
+            return 1;
+        }
+        return 0;
     }
 
     char settings_path[SCAN_PATH_MAX];
@@ -229,7 +258,9 @@ static int count_levels(const char *root)
             }
             char probe[SCAN_PATH_MAX];
             snprintf(probe, sizeof(probe), "%s/%s/config/notes.cfg", pack_path, level->d_name);
-            if (file_exists(probe)) {
+            char meta_probe[SCAN_PATH_MAX];
+            snprintf(meta_probe, sizeof(meta_probe), "%s/%s/config/meta.cfg", pack_path, level->d_name);
+            if (file_exists(probe) || file_exists(meta_probe)) {
                 count++;
             }
         }
@@ -237,6 +268,16 @@ static int count_levels(const char *root)
     }
     closedir(packs);
     return count;
+}
+
+static int compare_level_order(const void *left, const void *right)
+{
+    const bb_level *a = (const bb_level *)left;
+    const bb_level *b = (const bb_level *)right;
+    if (a->order != b->order) {
+        return a->order < b->order ? -1 : 1;
+    }
+    return 0;
 }
 
 static int collect_levels(bb_arena *arena, bb_install *out)
@@ -281,6 +322,7 @@ static int collect_levels(bb_arena *arena, bb_install *out)
         if (!levels) {
             continue;
         }
+        int pack_start = out->level_count;
         struct dirent *level;
         while ((level = readdir(levels)) != NULL && out->level_count < capacity) {
             if (level->d_name[0] == '.') {
@@ -296,6 +338,11 @@ static int collect_levels(bb_arena *arena, bb_install *out)
             }
         }
         closedir(levels);
+        /* meta.cfg level_index is the retail order inside each volume. */
+        int pack_count = out->level_count - pack_start;
+        if (pack_count > 1) {
+            qsort(out->levels + pack_start, (size_t)pack_count, sizeof(bb_level), compare_level_order);
+        }
     }
     closedir(packs);
     bb_arena_destroy(&scratch);

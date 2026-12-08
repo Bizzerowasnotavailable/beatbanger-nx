@@ -3,6 +3,140 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 5.14: sequential unlocks and DEV shortcuts
+
+* **Unlocks**: only the first Cathy is open on a fresh save. Clearing a level
+  sets `unlocked_levels` to at least that level's retail position + 2, so the
+  next level in retail order opens (positions are volume order, then meta
+  order inside the volume, not raw scan indices); it is written to `beatbanger-nx.txt` and survives a
+  reboot. Locked carousel cards show a padlock/locked label and A does not open
+  their difficulty screen. `unlocked_levels` is clamped to the install count
+  after every scan.
+* **DEV unlocks**: the DEV section now has three shortcut rows. `UNLOCK LEVEL`
+  picks any level (left/right) and A opens through it, `UNLOCK CHAPTER` picks a
+  volume and A opens through its last level, and `UNLOCK ALL` opens every level.
+  Each applies immediately and saves.
+* **Miss taunts**: a lost life now prints `WHAT!`, `BOO!`, `HUH!`, `WHAT!` for
+  the four lives, in red above the note lane, fading out over 0.55 s. The
+  fourth word stays on screen for its full fade before `LEVEL FAILED` opens,
+  so the last life is not swallowed by the results switch.
+* **Blink transitions**: `bb_sprites` counts scene switches after the first
+  draw (sprite-sheet loop or background change). The play view turns that into
+  a 0.18 s cut to black and back (0.05 s hold, 0.13 s fade), and the same blink
+  fires when the chart ends and the climax clip (or its sprite fallback) takes
+  over, masking the sheet/video load hitch. One dip, no repeated flashing.
+* **Settings 5.12**: OPTIONS (title) and SETTINGS (pause) now open a floating
+  panel over the dimmed screen, following `screens/settings.PNG` minus the
+  boombox art. Five sections on L/R: AUDIO (master/music/SFX/voice faders,
+  applied live to the mixer), GAMEPLAY (note scroll, skip cutscenes), CONTROLS
+  (rebind lanes 1-4 and pause by pressing a controller button; written to
+  `beatbanger-nx.txt`), DEV (skip to ending, botplay) and TOYS (`COMING SOON
+  :3`). Rows use up/down, left/right or A changes a value, B backs out.
+* **Game over**: failed runs now use the `screens/failed.PNG` layout instead
+  of the old stats/grade page: solid black, a wide dark-red band and a huge red
+  `LEVEL FAILED`. No artwork, score or grade; `A RETRY` and `B LEVEL LIST` are
+  the only additions, kept as a dim footer so the player can leave.
+* **Victory screen**: a cleared run now lands on the retail layout from
+  `screens/victory.PNG` instead of the old `CLEARED`/grade page. A pitch-black
+  screen replaces the play view and its HUD, holding a zero-padded score,
+  five gold stars (accuracy thresholds 60/70/80/90%), and the
+  notes-hit / max-combo / accuracy rows in thin outlined boxes. `A CONTINUE` and `B RETRY LEVEL` replace the old
+  retry/list wording. Failed runs use the `LEVEL FAILED` page.
+* **Order**: the victory screen is shown as soon as the climax clip (or its
+  sprite-tail fallback) ends. The post-song cutscene is no longer fired from
+  the play loop; it starts from `A CONTINUE` on the victory screen, and when
+  its last panel is confirmed the game returns to level select with the menu
+  loop. `B RETRY LEVEL` reloads the song without the pre story.
+* **Skip setting**: OPTIONS gains `SKIP CUTSCENES` (ON/OFF, saved as
+  `skip_cutscenes=` in `sdmc:/switch/beatbanger-nx.txt`). With it on, selecting
+  a difficulty goes straight to the splash and `A CONTINUE` goes straight back
+  to level select. The option list is now five rows; the back row moved up to
+  make room.
+* **110 BPM pulse**: the level-select portraits and the selected disc now
+  throb on each 110 BPM beat instead of following a constant sine. Each beat
+  snaps the selected disc up to +9 px and the side discs to +7 px, then decays
+  with `exp(-phase * 6.5)` until the next thump; all three use the same phase.
+* **Section stepping**: left/right now walk the current volume and then cross
+  into the neighbouring section: right on Volume 1's last card selects the
+  first card of Volume 2, and left on a section's first card goes to the last
+  card of the previous one. L/R still jump tabs.
+* **Coming soon levels**: scan now keeps a level folder that has `meta.cfg` but
+  no `notes.cfg` when `coming_soon` is true, instead of dropping it. Extras now
+  shows Jasmine (`Taking Inventory`) as a second, locked card after Makayla.
+* **Level select type**: the character name is now the big line (scale 6,
+  uppercase) and takes the colour stored in that level's `meta.cfg` `color`
+  (`Color(r,g,b)`); the level title drops to scale 3 beneath it. Cathy is grey,
+  Zoe purple; Gale, Claire, Dawna, Makayla and Jasmine use their own meta
+  colours from the install.
+* **Level order**: install scan now reads `level_index` from each level's
+  `meta.cfg` and sorts the levels inside every pack by it, instead of keeping
+  readdir order. Volume 1 is Cathy, Zoe, Gale, Claire, Dawna; Volume 2 is Zoe,
+  Cathy, Dawna, Gale, Claire; Extras is Makayla, Jasmine. Pack/tab order is
+  unchanged.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.14`.
+
+---
+
+## 2026-12-08 — 5.10: pre/post photo cutscenes
+
+* **Scripts**: every level ships `cutscene/pre/script.cfg` and
+  `cutscene/post/script.cfg`, each an ordered `lines` array of panels with a
+  `src` image from `cutscene/shots`, `dialogue`, `character` and one or more
+  `audio` paths from `cutscene/audio`. The new `cutscene.c` parses those arrays
+  (JSON strings, escapes, nested audio arrays) and drops the retail text markup
+  (`[color=…]`, `[shake …]`) that this screen does not implement.
+* **Pre cutscene**: choosing a difficulty now opens the level's pre script
+  before the splash and song load. Each panel shows full-screen artwork with a
+  bottom dialogue box, speaker name and counter; its clips are mixed together
+  and played with the panel. Panels never time out: A moves to the next image
+  and starts its audio, and B skips the rest. When the last panel is confirmed
+  with A the old splash/load path continues.
+* **Post cutscene**: when the climax clip ends (or the fallback tail runs out)
+  the level's post script plays before the results screen, so the story beat
+  lands between the animation and the grade. A failed run still goes straight
+  to results.
+* **Audio**: panels use a third decoded track (`audio_scene_load`) that is
+  separate from the menu loop and the level song and never loops. Multiple
+  clips on one panel are summed into that track, so a voice line and its sound
+  effect start together; advancing cuts the old panel and decodes the next one.
+* **Not yet**: the optional `global_tracks.cfg` ambience/music layer (looping
+  beds that start and end on panel numbers) is not mixed in yet, and the
+  `transition` field is ignored. The panels, dialogue and per-panel audio are
+  the implemented part.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.10`.
+
+---
+
+## 2026-12-07 — 5.9: climax cutscene audio through the game mixer
+
+* **Symptom**: the orgasm/climax `.ogv` played its video but stayed silent. The
+  clip decoded into a *second* SDL audio device opened next to the song's
+  callback device; that second queue device was never reliably audible on the
+  Switch side, so the Vorbis track was mixed into nowhere. The per-frame
+  `ending draw` log line also wrote to the SD card 30 times a second during the
+  clip.
+* **Fix**: the clip's PCM now goes through the existing game mixer
+  (`audio_extra_begin` / `audio_extra_append` / `audio_extra_end` in
+  `audio.c`). While the clip is active the mixer silences the looping song but
+  keeps advancing its sample cursor, so the chart clock (and therefore the
+  video timing) never freezes. `video.c` no longer opens or closes any audio
+  device; it only decodes Vorbis and resamples to the mixer's rate.
+* **Demuxing**: the clip also gets its own `AVFormatContext` over the same
+  in-memory file. Audio and video used to share one demuxer, so whichever
+  decoder read next could swallow packets belonging to the other stream and
+  drop video frames.
+* **Buffering**: `draw_play` decodes the clip 100 ms ahead of the video time so
+  the mixer does not underrun between frames, and the cutscene no longer spawns
+  a log write per frame.
+* **Still silent after the first try**: instrumentation showed the decoder and
+  mixer working but the resampler handing over only 276 bytes (69 frames) out
+  of the ~2508 a 576-sample Vorbis frame should produce, because it was flushed
+  and drained exactly once per frame. The clip now drains `AudioStreamAvailable`
+  in a loop, which yields the full amount; this is still waiting on a play test.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `5.9`.
+
+---
+
 ## 2026-12-07 — 5.8: settings and rank persist in one text file
 
 * **One file**: `sdmc:/switch/beatbanger-nx.txt` now holds the rank EXP and all

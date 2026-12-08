@@ -25,6 +25,7 @@ typedef struct {
     double hit_age;
     int miss_lane;
     double miss_age;
+    const char *miss_word; /* WHAT!/BOO!/HUH! shown for the lost life */
 } bb_playview;
 
 /* Draws the whole play field in front of the level art. */
