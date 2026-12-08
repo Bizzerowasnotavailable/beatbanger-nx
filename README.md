@@ -1,4 +1,8 @@
 <p align="center">
+  <img src="brother.jpg" width="180" alt="Beat Banger NX">
+</p>
+
+<p align="center">
   <img src="banner.jpg" width="100%" alt="Beat Banger NX">
 </p>
 
@@ -111,6 +115,10 @@ with unlock state saved to the settings file.
 
 **21 of 25 milestones complete (84%).** The remaining work is optional retail
 shell content and hardware validation:
+
+```text
+█████████████████████░░░░  84%   (21 of 25 milestones)
+```
 
 - Extras hub
 - Shop
