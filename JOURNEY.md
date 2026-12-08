@@ -3,6 +3,28 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-08 — 7.2.1: achievements with botplay
+
+* **Fix**: BOTPLAY runs now run the achievement checks. It is a single-player
+  port and the DEV toggle is the intended way to test perfect-clear unlocks.
+* **Unchanged**: mod levels do not award retail achievements.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.2.1`. Released.
+
+## 2026-12-08 — 7.2.0: text achievements
+
+* **ACHIEVEMENTS**: main-menu entry is enabled and opens a text-only list.
+  Names and descriptions come from the retail achievement screenshots; no
+  achievement icon files are exposed by the game data.
+* **Tracking**: 15 achievements are stored in `achievements` and perfect retail
+  levels in `perfect_levels` inside `sdmc:/switch/beatbanger-nx.txt`.
+* **Unlocks**: first clear, full combo, early Zoe failure, perfect clears on
+  Virgin Newbie, Secret Weapon, She Doesnt Like You, The Boss and I Can Do It
+  Better, plus Chad/GigaChad at 5/10 perfect levels. Mods do not award
+  achievements.
+* **Not hooked**: Eyes Up Here (gallery), SixtyNine (console) and the three
+  Jasmine-honk achievements need systems this port does not have yet.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.2.0`. Not released.
+
 ## 2026-12-08 — 7.1.1: streamer mode hides gameplay art
 
 * **Play view**: STREAMER MODE now skips the sprite sheet and background

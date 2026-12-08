@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "7.1.1"
+#define BB_VERSION   "7.2.1"
 #define VISIBLE_SEC  2.2
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
@@ -44,6 +44,7 @@ typedef enum {
     VIEW_RESULTS,
     VIEW_TITLE,
     VIEW_MODS,
+    VIEW_ACHIEVEMENTS,
     VIEW_DIFFICULTY,
     VIEW_OPTIONS,
     VIEW_SPLASH,
@@ -116,6 +117,9 @@ typedef struct {
     int skip_ending; /* OPTIONS: start at the last 4 notes, straight to the climax */
     int skip_cutscenes; /* OPTIONS: jump over the pre and post photo panels */
     int streamer_mode; /* DEV: skip climax videos, keep the sprite fallback */
+    unsigned achievements; /* bit per achievement_def */
+    unsigned long long perfect_levels; /* bit per level with a perfect clear */
+    int ach_index;
     int menu_index;
     int mod_index; /* selected row in the main-menu MODS browser */
 
@@ -240,6 +244,8 @@ static const char *g_legacy_progress_path = "sdmc:/switch/beatbanger-nx.progress
  *   skip_ending=0
  *   skip_cutscenes=0
  *   streamer_mode=0
+ *   achievements=0
+ *   perfect_levels=0
  *
  * It is read once at boot and rewritten whenever something changes, so the
  * settings survive a reboot the way the retail options do. */
@@ -256,6 +262,8 @@ static void settings_save(const app *a)
     fprintf(handle, "skip_ending=%d\n", a->skip_ending ? 1 : 0);
     fprintf(handle, "skip_cutscenes=%d\n", a->skip_cutscenes ? 1 : 0);
     fprintf(handle, "streamer_mode=%d\n", a->streamer_mode ? 1 : 0);
+    fprintf(handle, "achievements=%u\n", a->achievements);
+    fprintf(handle, "perfect_levels=%llu\n", a->perfect_levels);
     fprintf(handle, "master_volume=%d\n", a->master_volume);
     fprintf(handle, "music_volume=%d\n", a->music_volume);
     fprintf(handle, "sfx_volume=%d\n", a->sfx_volume);
@@ -292,6 +300,8 @@ static void settings_load(app *a)
     char line[128];
     while (fgets(line, sizeof(line), handle)) {
         int value = 0;
+        unsigned mask = 0;
+        unsigned long long level_mask = 0;
         if (sscanf(line, "exp=%d", &value) == 1) {
             g_exp = value;
         } else if (sscanf(line, "note_scroll=%d", &value) == 1) {
@@ -304,6 +314,10 @@ static void settings_load(app *a)
             a->skip_cutscenes = value != 0;
         } else if (sscanf(line, "streamer_mode=%d", &value) == 1) {
             a->streamer_mode = value != 0;
+        } else if (sscanf(line, "achievements=%u", &mask) == 1) {
+            a->achievements = mask;
+        } else if (sscanf(line, "perfect_levels=%llu", &level_mask) == 1) {
+            a->perfect_levels = level_mask;
         } else if (sscanf(line, "master_volume=%d", &value) == 1) {
             a->master_volume = value;
         } else if (sscanf(line, "music_volume=%d", &value) == 1) {
@@ -359,8 +373,122 @@ static void settings_load(app *a)
     audio_set_volume(AUDIO_VOL_MUSIC, a->music_volume);
     audio_set_volume(AUDIO_VOL_SFX, a->sfx_volume);
     audio_set_volume(AUDIO_VOL_VOICE, a->voice_volume);
-    blog("settings: exp=%d scroll=%d botplay=%d skip=%d cutscenes=%d streamer=%d", g_exp,
-         a->scroll_side, a->botplay, a->skip_ending, a->skip_cutscenes, a->streamer_mode);
+    blog("settings: exp=%d scroll=%d botplay=%d skip=%d cutscenes=%d streamer=%d ach=%u", g_exp,
+         a->scroll_side, a->botplay, a->skip_ending, a->skip_cutscenes, a->streamer_mode,
+         a->achievements);
+}
+
+typedef struct {
+    const char *name;
+    const char *desc;
+} achievement_def;
+
+static const achievement_def ACHIEVEMENTS[] = {
+    { "Taste Of Victory", "Beat a level for the first time" },
+    { "Combo King", "Win with a max combo" },
+    { "Seriously?", "That was fast..." },
+    { "Eyes Up Here", "I think you've stared long enough..." },
+    { "Double Wide Surprise", "Perfect on Virgin Newbie" },
+    { "Indulgence", "Perfect on Secret Weapon" },
+    { "SixtyNine", "Nice" },
+    { "Angry Bird", "Perfect on She Doesn't Like You" },
+    { "Upstanding Employee", "Perfect on The Boss" },
+    { "Not Bad For A Puppy", "Perfect on I Can Do It Better" },
+    { "Chad", "Perfect 5 levels" },
+    { "GigaChad", "Perfect 10 levels" },
+    { "Honk If You're Horny", "Honk Jasmine's nose 20 times" },
+    { "Serial Honker", "Honk Jasmine's nose 50 times" },
+    { "Honk-a-holic", "Honk Jasmine's nose 100 times" },
+};
+#define ACHIEVEMENT_COUNT ((int)(sizeof(ACHIEVEMENTS) / sizeof(ACHIEVEMENTS[0])))
+
+static int achievement_unlocked(const app *a, int index)
+{
+    return (a->achievements & (1u << index)) != 0;
+}
+
+static void achievement_unlock(app *a, int index)
+{
+    if (index < 0 || index >= ACHIEVEMENT_COUNT || achievement_unlocked(a, index)) {
+        return;
+    }
+    a->achievements |= 1u << index;
+    settings_save(a);
+    blog("achievement: %s", ACHIEVEMENTS[index].name);
+}
+
+static const bb_level *current_level(const app *a);
+
+static int achievement_level_has(app *a, const char *needle)
+{
+    const bb_level *level = current_level(a);
+    if (!level || !level->title || (level->dir && strncmp(level->dir, "mods/", 5) == 0)) {
+        return 0;
+    }
+    return strstr(level->title, needle) != NULL;
+}
+
+/* All Perfect/Great judgements, no misses, goods or bads. */
+static int achievement_perfect_run(const app *a)
+{
+    return a->state.counts[BB_JUDGE_MISS] == 0 && a->state.counts[BB_JUDGE_GOOD] == 0 &&
+           a->state.counts[BB_JUDGE_BAD] == 0 && a->state.counts[BB_JUDGE_PERFECT] > 0;
+}
+
+static void achievement_check_run(app *a)
+{
+    if (a->state.failed) {
+        if (a->chart_index == 0 && a->song_time <= 5.0 && achievement_level_has(a, "She Does")) {
+            achievement_unlock(a, 2);
+        }
+        return;
+    }
+
+    achievement_unlock(a, 0);
+
+    bb_chart *chart = &a->chartset.charts[a->chart_index];
+    if (chart->note_count > 0 && a->state.counts[BB_JUDGE_MISS] == 0 &&
+        a->state.max_combo >= chart->note_count) {
+        achievement_unlock(a, 1);
+    }
+    if (!achievement_perfect_run(a)) {
+        return;
+    }
+
+    if (achievement_level_has(a, "Virgin Newbie")) {
+        achievement_unlock(a, 4);
+    }
+    if (achievement_level_has(a, "Secret Weapon")) {
+        achievement_unlock(a, 5);
+    }
+    if (achievement_level_has(a, "She Does")) {
+        achievement_unlock(a, 7);
+    }
+    if (achievement_level_has(a, "The Boss")) {
+        achievement_unlock(a, 8);
+    }
+    if (achievement_level_has(a, "I Can Do It Better")) {
+        achievement_unlock(a, 9);
+    }
+
+    const bb_level *level = current_level(a);
+    if (level && level->dir && strncmp(level->dir, "mods/", 5) != 0 &&
+        a->level_index >= 0 && a->level_index < 64) {
+        a->perfect_levels |= 1ULL << a->level_index;
+    }
+    int perfect_count = 0;
+    for (int i = 0; i < 64; i++) {
+        if (a->perfect_levels & (1ULL << i)) {
+            perfect_count++;
+        }
+    }
+    if (perfect_count >= 5) {
+        achievement_unlock(a, 10);
+    }
+    if (perfect_count >= 10) {
+        achievement_unlock(a, 11);
+    }
+    settings_save(a);
 }
 
 static void progress_award(app *a, int amount)
@@ -1350,6 +1478,7 @@ static void finish_run(app *a)
             }
         }
     }
+    achievement_check_run(a);
     audio_stop();
     audio_voice_unload_all();
     if (a->state.failed) {
@@ -2370,7 +2499,7 @@ typedef struct {
 
 static const menu_row MENU_ITEMS[] = {
     { "PLAY", 1 },   { "OPTIONS", 1 },   { "MODS", 1 },   { "SHOP", 0 },
-    { "EXTRAS", 0 }, { "ACHIEVEMENTS", 0 }, { "QUIT", 1 },
+    { "EXTRAS", 0 }, { "ACHIEVEMENTS", 1 }, { "QUIT", 1 },
 };
 #define MENU_ITEM_COUNT ((int)(sizeof(MENU_ITEMS) / sizeof(MENU_ITEMS[0])))
 
@@ -2519,6 +2648,56 @@ static void draw_mods(app *a)
     draw_text(r, 64, SCREEN_H - 58, 1, "D-PAD SELECT   A PLAY   B BACK", COL_DIM);
     char footer[120];
     snprintf(footer, sizeof(footer), "beatbanger-nx %s  %d MODS", BB_VERSION, count);
+    draw_text(r, SCREEN_W - 40 - text_width(footer, 1), SCREEN_H - 34, 1, footer,
+              (SDL_Color){ 105, 105, 120, 255 });
+}
+
+/* Text-only achievements browser: no icon assets are exposed by the game. */
+static void draw_achievements(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    draw_stage_backdrop(r);
+    draw_text(r, 64, 44, 7, "ACHIEVEMENTS", COL_TEXT);
+
+    int earned = 0;
+    for (int i = 0; i < ACHIEVEMENT_COUNT; i++) {
+        if (achievement_unlocked(a, i)) {
+            earned++;
+        }
+    }
+    char count[64];
+    snprintf(count, sizeof(count), "%d / %d", earned, ACHIEVEMENT_COUNT);
+    draw_text(r, 66, 118, 2, count, (SDL_Color){ 247, 183, 50, 255 });
+    draw_text(r, 260, 124, 1, "TEXT LIST", COL_DIM);
+
+    enum { VISIBLE = 10, ROW_H = 49 };
+    int start = 0;
+    if (a->ach_index >= VISIBLE) {
+        start = a->ach_index - VISIBLE + 1;
+    }
+    if (start + VISIBLE > ACHIEVEMENT_COUNT) {
+        start = ACHIEVEMENT_COUNT > VISIBLE ? ACHIEVEMENT_COUNT - VISIBLE : 0;
+    }
+
+    for (int row = 0; row < VISIBLE && start + row < ACHIEVEMENT_COUNT; row++) {
+        int i = start + row;
+        int y = 166 + row * ROW_H;
+        int selected = i == a->ach_index;
+        int unlocked = achievement_unlocked(a, i);
+        if (selected) {
+            fill(r, 52, y - 6, SCREEN_W - 104, ROW_H - 4, (SDL_Color){ 52, 52, 66, 220 });
+        }
+        draw_text(r, 70, y, 2, ACHIEVEMENTS[i].name,
+                  unlocked ? COL_TEXT : (SDL_Color){ 120, 120, 134, 255 });
+        draw_text(r, 72, y + 24, 1, ACHIEVEMENTS[i].desc, COL_DIM);
+        const char *status = unlocked ? "UNLOCKED" : "LOCKED";
+        draw_text(r, SCREEN_W - 70 - text_width(status, 1), y + 8, 1, status,
+                  unlocked ? (SDL_Color){ 247, 183, 50, 255 } : (SDL_Color){ 88, 88, 102, 255 });
+    }
+
+    draw_text(r, 64, SCREEN_H - 58, 1, "D-PAD SELECT   B BACK", COL_DIM);
+    char footer[80];
+    snprintf(footer, sizeof(footer), "beatbanger-nx %s", BB_VERSION);
     draw_text(r, SCREEN_W - 40 - text_width(footer, 1), SCREEN_H - 34, 1, footer,
               (SDL_Color){ 105, 105, 120, 255 });
 }
@@ -3047,6 +3226,9 @@ int main(int argc, char **argv)
                 } else if (a.menu_index == 2) {
                     a.mod_index = 0;
                     a.view = VIEW_MODS;
+                } else if (a.menu_index == 5) {
+                    a.ach_index = 0;
+                    a.view = VIEW_ACHIEVEMENTS;
                 } else if (a.menu_index == MENU_ITEM_COUNT - 1) {
                     running = 0;
                 }
@@ -3086,6 +3268,24 @@ int main(int argc, char **argv)
             }
             break;
         }
+
+        case VIEW_ACHIEVEMENTS:
+            if (pressed(a.pad_now.up, a.pad_prev.up) && a.ach_index > 0) {
+                a.ach_index--;
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.down, a.pad_prev.down) && a.ach_index + 1 < ACHIEVEMENT_COUNT) {
+                a.ach_index++;
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                audio_sfx_play(BB_SFX_MOVE);
+                a.view = VIEW_TITLE;
+            }
+            if (a.view == VIEW_ACHIEVEMENTS) {
+                draw_achievements(&a);
+            }
+            break;
 
         case VIEW_OPTIONS: {
             if (a.binding >= 0) {
