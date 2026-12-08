@@ -87,10 +87,10 @@ what is in progress, and what is explicitly out of scope.
 
 ## Roadmap
 
-Progress across 22 milestones:
+Progress across 25 milestones:
 
 ```
-████████████████████░░░░░░░░░░  68%   (15 of 22 milestones)
+██████████████████░░░░░░░░░░░░  72%   (18 of 25 milestones)
 ```
 
 | # | Milestone | State |
@@ -119,7 +119,7 @@ Progress across 22 milestones:
 | 22 | Sectioned settings overlay (audio/gameplay/controls/dev/toys) | ✅ done |
 | 23 | Miss taunts and blink transitions between acts/climax | ✅ done |
 | 24 | Sequential level unlocks with DEV unlock shortcuts | ✅ done |
-| 22 | Real hardware boot test | 🔲 not started |
+| 25 | Real hardware boot test | 🔲 not started |
 
 Detailed notes, bug lists and boot logs live in [JOURNEY.md](JOURNEY.md).
 
