@@ -52,6 +52,45 @@ game rules, menus and rendering are rebuilt natively.
   Volumes apply live; controller bindings and unlocks save immediately.
 * Global (S)EXP ranks and progress persist on the SD card.
 
+## Progression
+
+Core game complete: **19 of 25 milestones**. Remaining rows are optional retail
+shell screens and hardware validation, not missing gameplay.
+
+```
+███████████████████░░░░░░  76%   (19 of 25 milestones)
+```
+
+| # | Milestone | State |
+|---|-----------|:-----:|
+| 1 | Repository, staging tool, first `.nro` | ✅ done |
+| 2 | Portable C99 engine core: config, charts, judgement, scoring | ✅ done |
+| 3 | Install discovery and integrity modes (drag and drop, SHA-256 manifest) | ✅ done |
+| 4 | Scoped discovery and data boot | ✅ done |
+| 5 | OGG playback on the chart clock, hit SFX | ✅ done |
+| 6 | Sprite sheets, camera keys and background layers | ✅ done |
+| 7 | Difficulty screen and chart handling | ✅ done |
+| 8 | Core play loop: judgement, combo, score, accuracy, four lives | ✅ done |
+| 9 | Pause menu with 3-2-1 resume countdown | ✅ done |
+| 10 | Level select carousel, volume tabs, coming-soon cards | ✅ done |
+| 11 | Per-level splash screens | ✅ done |
+| 12 | Pre/post photo cutscenes with dialogue and audio | ✅ done |
+| 13 | Climax video/audio handover | ✅ done |
+| 14 | Victory and `LEVEL FAILED` screens | ✅ done |
+| 15 | Global (S)EXP ranks | ✅ done |
+| 16 | Settings, rank and unlocks saved to a file | ✅ done |
+| 17 | Sectioned settings overlay (audio/gameplay/controls/dev/toys) | ✅ done |
+| 18 | Sequential level unlocks with DEV shortcuts | ✅ done |
+| 19 | Miss taunts and act/climax blink transitions | ✅ done |
+| 20 | Extras hub screen | 🔲 not started |
+| 21 | Shop | 🔲 not started |
+| 22 | Mod support | 🔲 not started |
+| 23 | Achievements screen | 🔲 not started |
+| 24 | Complete main menu (all entries enabled) | 🔲 not started |
+| 25 | Real hardware boot test | 🔲 not started |
+
+Detailed notes and boot logs live in [JOURNEY.md](JOURNEY.md).
+
 ## Requirements
 
 * A Nintendo Switch with homebrew support (Atmosphère).
@@ -127,5 +166,6 @@ nro/       libnx + SDL2 Switch entry point
   of the MIT license and the full-resolution source is not redistributed.
 * You must supply your own legally acquired copy of Beat Banger.
 * Do not redistribute staged game data. Do not commit it; `.gitignore` refuses it.
+
 * Beat Banger is the property of its authors (Bunfan). This project is
   unaffiliated fan work.
