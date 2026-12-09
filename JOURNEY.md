@@ -27,7 +27,8 @@ on top.
   bar follows the real song, first-sheet and voice jobs. The splash stays up
   while they run, then the first animation loop frame takes over, and the play
   view starts when they finish (8 s cap).
-* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.7.0`. Not released.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.7.0`. Released as
+  `v7.7.0`.
 
 ## 2026-12-09 — 7.6.0: smooth act changes and async loading
 
