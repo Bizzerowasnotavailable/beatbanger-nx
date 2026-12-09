@@ -284,6 +284,7 @@ typedef struct {
     const char *title;
     const char *character;
     const char *song;        /* absolute path, empty when the level has no audio */
+    const char *chart_file;  /* legacy 1.x chart.cfg path, empty for notes.cfg levels */
     const char *chart_names; /* "Virgin/Normal/Expert" */
     double bpm;
     double song_offset;

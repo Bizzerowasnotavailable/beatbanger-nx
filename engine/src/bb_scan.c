@@ -125,9 +125,12 @@ static int build_level_dir(bb_arena *arena, bb_arena *scratch, const char *root,
 
     char path[SCAN_PATH_MAX];
     char meta_path[SCAN_PATH_MAX];
+    char legacy_path[SCAN_PATH_MAX];
     snprintf(path, sizeof(path), "%s/config/notes.cfg", level_dir);
     snprintf(meta_path, sizeof(meta_path), "%s/config/meta.cfg", level_dir);
-    int has_notes = file_exists(path);
+    snprintf(legacy_path, sizeof(legacy_path), "%s/chart.cfg", level_dir);
+    int legacy = !file_exists(path) && file_exists(legacy_path);
+    int has_notes = file_exists(path) || legacy;
     if (!has_notes && !file_exists(meta_path)) {
         return 0;
     }
@@ -142,10 +145,36 @@ static int build_level_dir(bb_arena *arena, bb_arena *scratch, const char *root,
     out->color[1] = 245;
     out->color[2] = 250;
     out->song = "";
+    out->chart_file = "";
     out->chart_names = "";
     out->bpm = 128.0;
     if (!out->id || !out->root || !out->dir || !out->title) {
         return 0;
+    }
+    if (legacy) {
+        out->chart_file = bb_strdup(arena, legacy_path);
+        if (!out->chart_file) {
+            return 0;
+        }
+        /* 1.x settings sit next to chart.cfg; config/ is also accepted. */
+        char legacy_settings[SCAN_PATH_MAX];
+        snprintf(legacy_settings, sizeof(legacy_settings), "%s/settings.cfg", level_dir);
+        bb_value *legacy_cfg = bb_load_config(scratch, legacy_settings);
+        if (!legacy_cfg) {
+            snprintf(legacy_settings, sizeof(legacy_settings), "%s/config/settings.cfg", level_dir);
+            legacy_cfg = bb_load_config(scratch, legacy_settings);
+        }
+        if (legacy_cfg) {
+            out->bpm = bb_vnum(bb_obj_get(legacy_cfg, "bpm"), 128.0);
+            out->song_offset = bb_vnum(bb_obj_get(legacy_cfg, "song_offset"), 0.0);
+        }
+        /* 1.x songs are usually song.ogg in the pack root. */
+        char legacy_song[SCAN_PATH_MAX];
+        snprintf(legacy_song, sizeof(legacy_song), "%s/song.ogg", level_dir);
+        if (ogg_ok(legacy_song)) {
+            out->song = bb_strdup(arena, legacy_song);
+            out->song_ok = 1;
+        }
     }
 
     const char *song_name = "";
@@ -208,7 +237,7 @@ static int build_level_dir(bb_arena *arena, bb_arena *scratch, const char *root,
     }
 
     bb_chartset chartset;
-    int charts = bb_chartset_load(scratch, path, out->bpm, &chartset);
+    int charts = bb_chartset_load(scratch, legacy ? legacy_path : path, out->bpm, &chartset);
     snprintf(msg, sizeof(msg), "  charts=%d", charts);
     bb_scan_trace(msg);
     if (charts <= 0) {
@@ -283,6 +312,11 @@ static int has_level_files(const char *dir)
 {
     char probe[SCAN_PATH_MAX];
     snprintf(probe, sizeof(probe), "%s/config/notes.cfg", dir);
+    if (file_exists(probe)) {
+        return 1;
+    }
+    /* Legacy 1.x packs keep one chart.cfg at the pack root. */
+    snprintf(probe, sizeof(probe), "%s/chart.cfg", dir);
     if (file_exists(probe)) {
         return 1;
     }

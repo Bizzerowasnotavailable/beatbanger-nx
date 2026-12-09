@@ -29,7 +29,7 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "7.6.0"
+#define BB_VERSION   "7.7.0"
 #define VISIBLE_SEC  2.2
 /* Padding in front of every song. Charts put their first note on 0.0, so
  * without it the note is at the receptor the moment the audio starts. */
@@ -49,9 +49,13 @@ typedef enum {
     VIEW_MODS,
     VIEW_ACHIEVEMENTS,
     VIEW_DIFFICULTY,
+    VIEW_MODIFIERS,
     VIEW_OPTIONS,
     VIEW_SPLASH,
     VIEW_CUTSCENE,
+    VIEW_EXTRAS,
+    VIEW_GALLERY,
+    VIEW_SHOP,
 } view_t;
 
 typedef struct {
@@ -120,6 +124,19 @@ typedef struct {
     int skip_ending; /* OPTIONS: start at the last 4 notes, straight to the climax */
     int skip_cutscenes; /* OPTIONS: jump over the pre and post photo panels */
     int streamer_mode; /* DEV: skip climax videos, keep the sprite fallback */
+    int audio_offset;  /* ms, positive when the TV delays the sound */
+    int note_speed;    /* percent, 50..200; 100 is 1.0x */
+    int no_hud;        /* hide hearts, score, stars and progress */
+    int no_beatbar;    /* hide only the song progress bar */
+    int splash_loading; /* the splash is waiting for the level to load */
+    int load_ready;     /* the jobs are done: show the first animation frame */
+    int pending_skip;   /* SKIP TO ENDING was requested for this run */
+    float load_progress; /* real load progress, 0..1 */
+    int log_level;     /* 0 off, 1 normal, 2 debug */
+    int toys;          /* bit 0: Jasmine toy owned */
+    int honks;         /* Jasmine nose honks */
+    int owned;         /* shop items, bit per shop item */
+    int gallery_views; /* images looked at in the gallery */
     unsigned achievements; /* bit per achievement_def */
     unsigned long long perfect_levels; /* bit per level with a perfect clear */
     unsigned ach_toast_queue;
@@ -128,6 +145,9 @@ typedef struct {
     int ach_index;
     int menu_index;
     int mod_index; /* selected row in the main-menu MODS browser */
+    int extras_index;  /* row in the EXTRAS hub */
+    int gallery_index; /* level art shown in the gallery */
+    int shop_index;    /* row in the shop */
 
     /* Settings overlay: section tab, selected row and an in-progress button
      * rebind. Volumes are 0..100 and are applied to the mixer live. */
@@ -169,7 +189,11 @@ typedef struct {
     /* voice_bank clips preloaded for this run, one audio slot per unique file */
     const char *voice_paths[BB_VOICE_CLIPS];
     int voice_bank_slots[BB_KF_VOICE_BANKS][BB_KF_VOICE_PATHS];
+    int voice_slot_map[BB_VOICE_CLIPS]; /* unique index -> audio slot */
     int voice_clip_count;
+    SDL_Thread *voice_thread;
+    int voice_ready; /* the worker has loaded every clip */
+    char voice_dir[PATH_MAX_LEN];
     unsigned voice_rng;
     int paused;
     double pause_started;
@@ -200,12 +224,13 @@ typedef struct {
  * debugger: sdmc:/switch/beatbanger-nx.log */
 static const char *g_log_path = "sdmc:/switch/beatbanger-nx.log";
 static int g_log_ready = 0;
+static int g_log_level = 1; /* 0 off, 1 normal, 2 debug */
 
 void bb_scan_trace(const char *message);
 
 /* Opened and closed per line on purpose: if the guest dies mid-boot, the last
  * line on the card is the last statement that ran. */
-void bb_log(const char *fmt, ...)
+static void log_write(const char *fmt, va_list args)
 {
     if (!g_log_ready) {
         return;
@@ -215,12 +240,32 @@ void bb_log(const char *fmt, ...)
         return;
     }
     fprintf(handle, "[%6u] ", (unsigned)SDL_GetTicks());
-    va_list args;
-    va_start(args, fmt);
     vfprintf(handle, fmt, args);
-    va_end(args);
     fputc('\n', handle);
     fclose(handle);
+}
+
+void bb_log(const char *fmt, ...)
+{
+    if (g_log_level < 1) {
+        return;
+    }
+    va_list args;
+    va_start(args, fmt);
+    log_write(fmt, args);
+    va_end(args);
+}
+
+/* Per-frame and per-sheet detail: only written with LOGGING set to DEBUG. */
+void bb_log_debug(const char *fmt, ...)
+{
+    if (g_log_level < 2) {
+        return;
+    }
+    va_list args;
+    va_start(args, fmt);
+    log_write(fmt, args);
+    va_end(args);
 }
 
 #define blog(...) bb_log(__VA_ARGS__)
@@ -262,9 +307,13 @@ static const char *g_legacy_progress_path = "sdmc:/switch/beatbanger-nx.progress
  * settings survive a reboot the way the retail options do. */
 static void settings_save(const app *a)
 {
-    FILE *handle = fopen(g_settings_path, "wb");
+    /* Write a temporary file, then swap it in. A power loss or a pulled SD
+     * card can then never leave a half-written save behind. */
+    char temp[PATH_MAX_LEN];
+    snprintf(temp, sizeof(temp), "%s.tmp", g_settings_path);
+    FILE *handle = fopen(temp, "wb");
     if (!handle) {
-        blog("settings: cannot write %s", g_settings_path);
+        blog("settings: cannot write %s", temp);
         return;
     }
     fprintf(handle, "exp=%d\n", g_exp);
@@ -273,6 +322,15 @@ static void settings_save(const app *a)
     fprintf(handle, "skip_ending=%d\n", a->skip_ending ? 1 : 0);
     fprintf(handle, "skip_cutscenes=%d\n", a->skip_cutscenes ? 1 : 0);
     fprintf(handle, "streamer_mode=%d\n", a->streamer_mode ? 1 : 0);
+    fprintf(handle, "audio_offset=%d\n", a->audio_offset);
+    fprintf(handle, "note_speed=%d\n", a->note_speed);
+    fprintf(handle, "no_hud=%d\n", a->no_hud ? 1 : 0);
+    fprintf(handle, "no_beatbar=%d\n", a->no_beatbar ? 1 : 0);
+    fprintf(handle, "log_level=%d\n", a->log_level);
+    fprintf(handle, "toys=%d\n", a->toys);
+    fprintf(handle, "honks=%d\n", a->honks);
+    fprintf(handle, "owned=%d\n", a->owned);
+    fprintf(handle, "gallery_views=%d\n", a->gallery_views);
     fprintf(handle, "achievements=%u\n", a->achievements);
     fprintf(handle, "perfect_levels=%llu\n", a->perfect_levels);
     fprintf(handle, "master_volume=%d\n", a->master_volume);
@@ -285,7 +343,20 @@ static void settings_save(const app *a)
     fprintf(handle, "bind_lane3=%d\n", a->bind_lane[3]);
     fprintf(handle, "bind_pause=%d\n", a->bind_pause);
     fprintf(handle, "unlocked_levels=%d\n", a->unlocked_levels);
-    fclose(handle);
+    if (fflush(handle) != 0 || fclose(handle) != 0) {
+        remove(temp);
+        blog("settings: write failed");
+        return;
+    }
+    /* POSIX rename replaces the target. On FAT it can refuse, so retry once
+     * after removing the old file. */
+    if (rename(temp, g_settings_path) != 0) {
+        remove(g_settings_path);
+        if (rename(temp, g_settings_path) != 0) {
+            remove(temp);
+            blog("settings: could not swap in the new file");
+        }
+    }
 }
 
 static void settings_load(app *a)
@@ -325,6 +396,24 @@ static void settings_load(app *a)
             a->skip_cutscenes = value != 0;
         } else if (sscanf(line, "streamer_mode=%d", &value) == 1) {
             a->streamer_mode = value != 0;
+        } else if (sscanf(line, "audio_offset=%d", &value) == 1) {
+            a->audio_offset = value;
+        } else if (sscanf(line, "note_speed=%d", &value) == 1) {
+            a->note_speed = value;
+        } else if (sscanf(line, "no_hud=%d", &value) == 1) {
+            a->no_hud = value != 0;
+        } else if (sscanf(line, "no_beatbar=%d", &value) == 1) {
+            a->no_beatbar = value != 0;
+        } else if (sscanf(line, "log_level=%d", &value) == 1) {
+            a->log_level = value;
+        } else if (sscanf(line, "toys=%d", &value) == 1) {
+            a->toys = value;
+        } else if (sscanf(line, "honks=%d", &value) == 1) {
+            a->honks = value;
+        } else if (sscanf(line, "owned=%d", &value) == 1) {
+            a->owned = value;
+        } else if (sscanf(line, "gallery_views=%d", &value) == 1) {
+            a->gallery_views = value;
         } else if (sscanf(line, "achievements=%u", &mask) == 1) {
             a->achievements = mask;
         } else if (sscanf(line, "perfect_levels=%llu", &level_mask) == 1) {
@@ -380,6 +469,22 @@ static void settings_load(app *a)
     if (a->unlocked_levels < 1) {
         a->unlocked_levels = 1;
     }
+    if (a->audio_offset < -300) {
+        a->audio_offset = -300;
+    }
+    if (a->audio_offset > 300) {
+        a->audio_offset = 300;
+    }
+    if (a->note_speed < 50) {
+        a->note_speed = 50;
+    }
+    if (a->note_speed > 200) {
+        a->note_speed = 200;
+    }
+    if (a->log_level < 0 || a->log_level > 2) {
+        a->log_level = 1;
+    }
+    g_log_level = a->log_level;
     audio_set_volume(AUDIO_VOL_MASTER, a->master_volume);
     audio_set_volume(AUDIO_VOL_MUSIC, a->music_volume);
     audio_set_volume(AUDIO_VOL_SFX, a->sfx_volume);
@@ -585,12 +690,14 @@ static void finish_run(app *a);
 static int start_cutscene(app *a, int post);
 static void finish_cutscene(app *a);
 static void draw_mods(app *a);
+static void fill_rounded(SDL_Renderer *r, int x, int y, int w, int h, int radius, SDL_Color color);
 
-/* Small loading progression bar, bottom-left. It reaches full just as the
- * splash hands over to the chart and song decode. */
+/* Loading bar, bottom-left. While a level loads it follows the real jobs
+ * (song, first sheet, voice bank); the menu boot keeps a timed fill. */
 static void draw_loading_bar(app *a, int x, int y, int w, int h)
 {
-    double progress = (now_seconds() - a->splash_started) / 1.2;
+    double progress = a->splash_loading ? (double)a->load_progress
+                                        : (now_seconds() - a->splash_started) / 1.2;
     if (progress < 0.0) {
         progress = 0.0;
     }
@@ -1114,13 +1221,43 @@ static void path_join(char *out, size_t size, const char *dir, const char *name)
     out[dir_len + name_len] = '\0';
 }
 
+static void voice_join(app *a)
+{
+    if (a->voice_thread) {
+        SDL_WaitThread(a->voice_thread, NULL);
+        a->voice_thread = NULL;
+    }
+}
+
+/* Decodes the clip list on a worker while the chart and song load. The first
+ * note of the lead-in skips a voice only if the worker is still busy. */
+static int voice_worker(void *data)
+{
+    app *a = (app *)data;
+    char base[PATH_MAX_LEN];
+    path_join(base, sizeof(base), a->voice_dir, "/");
+    for (int i = 0; i < a->voice_clip_count; i++) {
+        char full[PATH_MAX_LEN];
+        path_join(full, sizeof(full), base, a->voice_paths[i]);
+        a->voice_slot_map[i] = audio_voice_load(full);
+    }
+    a->voice_ready = 1;
+    blog("voice: %d clips ready", a->voice_clip_count);
+    return 0;
+}
+
 /* Decode every clip referenced by keyframes voice_bank before the song starts.
  * Loading on the first trigger would stutter the note it belongs to. */
 static void load_voice_banks(app *a, const char *level_dir)
 {
+    voice_join(a);
     audio_voice_unload_all();
     a->voice_clip_count = 0;
     a->voice_rng = 0x9e3779b9u;
+    a->voice_ready = 0;
+    for (int i = 0; i < BB_VOICE_CLIPS; i++) {
+        a->voice_slot_map[i] = -1;
+    }
     for (int b = 0; b < BB_KF_VOICE_BANKS; b++) {
         for (int p = 0; p < BB_KF_VOICE_PATHS; p++) {
             a->voice_bank_slots[b][p] = -1;
@@ -1129,35 +1266,46 @@ static void load_voice_banks(app *a, const char *level_dir)
 
     const bb_keyframes *kf = &a->sprites.keyframes;
     if (!kf->voice_bank_count) {
+        a->voice_ready = 1;
         return;
     }
-    char dir[PATH_MAX_LEN];
-    char base[PATH_MAX_LEN];
-    char full[PATH_MAX_LEN];
-    path_join(dir, sizeof(dir), level_dir, "/audio");
-    path_join(base, sizeof(base), dir, "/");
+    path_join(a->voice_dir, sizeof(a->voice_dir), level_dir, "/audio");
 
     for (int b = 0; b < kf->voice_bank_count; b++) {
         const bb_kf_voice_bank *bank = &kf->voice_bank[b];
         for (int p = 0; p < bank->path_count; p++) {
             const char *rel = bank->paths[p];
-            int slot = -1;
+            int unique = -1;
             for (int i = 0; i < a->voice_clip_count; i++) {
                 if (a->voice_paths[i] && strcmp(a->voice_paths[i], rel) == 0) {
-                    slot = i;
+                    unique = i;
                     break;
                 }
             }
-            if (slot < 0) {
-                path_join(full, sizeof(full), base, rel);
-                slot = audio_voice_load(full);
-                if (slot >= 0) {
-                    a->voice_paths[slot] = rel;
-                    a->voice_clip_count = slot + 1;
-                }
+            if (unique < 0 && a->voice_clip_count < BB_VOICE_CLIPS) {
+                unique = a->voice_clip_count;
+                a->voice_paths[unique] = rel;
+                a->voice_clip_count = unique + 1;
             }
-            a->voice_bank_slots[b][p] = slot;
+            a->voice_bank_slots[b][p] = unique;
         }
+    }
+
+    if (a->voice_clip_count == 0) {
+        a->voice_ready = 1;
+        return;
+    }
+    a->voice_thread = SDL_CreateThreadWithStackSize(voice_worker, "bb-voice", 512 * 1024, a);
+    if (!a->voice_thread) {
+        /* Out of threads: decode here so the level still has its voices. */
+        char base[PATH_MAX_LEN];
+        path_join(base, sizeof(base), a->voice_dir, "/");
+        for (int i = 0; i < a->voice_clip_count; i++) {
+            char full[PATH_MAX_LEN];
+            path_join(full, sizeof(full), base, a->voice_paths[i]);
+            a->voice_slot_map[i] = audio_voice_load(full);
+        }
+        a->voice_ready = 1;
     }
     blog("voice: banks=%d clips=%d", kf->voice_bank_count, a->voice_clip_count);
 }
@@ -1166,7 +1314,7 @@ static void load_voice_banks(app *a, const char *level_dir)
  * is active at that chart timestamp. */
 static void trigger_note_voice(app *a, const bb_note *note)
 {
-    if (!note->trigger_voice) {
+    if (!note->trigger_voice || !a->voice_ready) {
         return;
     }
     int bank = bb_keyframes_voice_bank_index(&a->sprites.keyframes, note->t);
@@ -1179,7 +1327,10 @@ static void trigger_note_voice(app *a, const bb_note *note)
     }
     a->voice_rng = a->voice_rng * 1664525u + 1013904223u;
     int pick = (int)((a->voice_rng >> 16) % (unsigned)count);
-    audio_voice_play(a->voice_bank_slots[bank][pick]);
+    int unique = a->voice_bank_slots[bank][pick];
+    if (unique >= 0) {
+        audio_voice_play(a->voice_slot_map[unique]);
+    }
 }
 
 /* First .ogg in the level audio folder whose name mentions climax. */
@@ -1265,7 +1416,7 @@ static void resume_menu_music(app *a)
 
 /* ------------------------------------------------------------------- play */
 
-static void start_level(app *a)
+static void start_level(app *a, int from_splash)
 {
     const bb_level *level = current_level(a);
     if (!level) {
@@ -1274,7 +1425,11 @@ static void start_level(app *a)
     bb_arena_reset(&a->play_arena);
 
     char notes_path[PATH_MAX_LEN];
-    snprintf(notes_path, sizeof(notes_path), "%s/%s/config/notes.cfg", level->root, level->dir);
+    if (level->chart_file && level->chart_file[0]) {
+        snprintf(notes_path, sizeof(notes_path), "%s", level->chart_file);
+    } else {
+        snprintf(notes_path, sizeof(notes_path), "%s/%s/config/notes.cfg", level->root, level->dir);
+    }
 
     int charts = bb_chartset_load(&a->play_arena, notes_path, level->bpm, &a->chartset);
     if (charts <= 0) {
@@ -1377,10 +1532,13 @@ static void start_level(app *a)
     /* SKIP starts mid-song, so only a normal start gets the padding. */
     a->lead_in = a->skip_started >= 0.0 ? 0.0 : LEAD_IN_SEC;
     a->lead_in_at = a->song_started + a->lead_in;
+    /* Positive calibration means the TV plays the sound late. Subtracting it
+     * makes the chart wait for the sound the player actually hears. */
+    double audio_off = (double)a->audio_offset / 1000.0;
     if (a->skip_started >= 0.0) {
-        a->song_time = a->skip_start_time - level->song_offset;
+        a->song_time = a->skip_start_time - level->song_offset - audio_off;
     } else {
-        a->song_time = -level->song_offset - a->lead_in;
+        a->song_time = -level->song_offset - a->lead_in - audio_off;
     }
 
     /* The chart's last note hands over to a short climax clip. There is no
@@ -1425,6 +1583,10 @@ static void start_level(app *a)
     a->end_time = chart_end + tail;
     blog("start level=%s chart=%s notes=%d chart_end=%.1f dur=%.1f", level->id, chart->name, chart->note_count,
          chart_end, a->end_time);
+    a->pending_skip = from_splash && a->skip_started >= 0.0;
+    a->splash_loading = from_splash ? 1 : 0;
+    a->load_ready = 0;
+    a->load_progress = from_splash ? 0.0f : 1.0f;
     /* Read and open the climax clip now, while the chart plays, so the
      * handover at the last note does not pay for it. */
     if (a->ending_clip[0] && !a->streamer_mode) {
@@ -1432,7 +1594,7 @@ static void start_level(app *a)
             blog("ending: pre-opening %s in background", a->ending_clip);
         }
     }
-    a->view = VIEW_PLAY;
+    a->view = from_splash ? VIEW_SPLASH : VIEW_PLAY;
 }
 
 static void score_note(app *a, int index, double delta)
@@ -1538,6 +1700,7 @@ static void finish_run(app *a)
     }
     achievement_check_run(a);
     audio_stop();
+    voice_join(a);
     audio_voice_unload_all();
     if (a->state.failed) {
         audio_sfx_play(BB_SFX_GAME_OVER);
@@ -1737,6 +1900,11 @@ static void draw_play(app *a)
     }
 
     double sprite_time = a->frozen ? a->freeze_time : a->song_time;
+    /* The lead-in is negative time. Show the first loop frame with its own
+     * camera key here, so the picture matches when the song starts. */
+    if (sprite_time < 0.0 && a->sprites.keyframes.loop_count > 0) {
+        sprite_time = a->sprites.keyframes.loops[0].timestamp;
+    }
     if (!a->streamer_mode) {
         bb_sprites_draw(&a->sprites, r, sprite_time, SCREEN_W, SCREEN_H);
     } else {
@@ -1765,6 +1933,10 @@ static void draw_play(app *a)
     view.chartset = &a->chartset;
     view.state = &a->state;
     view.song_time = a->song_time;
+    view.theme = (a->owned & 2u) ? 1 : 0;
+    view.note_speed = a->note_speed / 100.0;
+    view.no_hud = a->no_hud;
+    view.no_beatbar = a->no_beatbar;
     view.duration = a->end_time;
     view.scroll = a->scroll_side;
     view.last_judgement = a->last_judgement;
@@ -1828,6 +2000,7 @@ static void abandon_run(app *a, view_t target)
     a->audio_decoding = 0;
     audio_load_cancel();
     audio_set_muffled(0);
+    voice_join(a);
     audio_stop();
     video_close();
     audio_voice_unload_all();
@@ -2419,8 +2592,8 @@ static void ensure_chartset(app *a)
     }
 }
 
-/* Pre-song splash screen: the level's own art, held for a moment (or skipped
- * with A) before the chart and song start loading. */
+/* Pre-song wait: the level's splash while the jobs load, then the first
+ * animation frame until the song is ready (A skips the rest of the hold). */
 static void begin_splash(app *a)
 {
     if (a->splash_art) {
@@ -2432,27 +2605,40 @@ static void begin_splash(app *a)
         char path[PATH_MAX_LEN];
         snprintf(path, sizeof(path), "%s/%s/splash.png", level->root, level->dir);
         a->splash_art = IMG_LoadTexture(a->renderer, path);
-        if (!a->splash_art) {
-            blog("splash: no art for %s", level->id);
-        }
     }
+    a->load_ready = 0;
     a->splash_started = now_seconds();
+    a->load_progress = 0.0f;
+    a->splash_loading = 0;
     a->view = VIEW_SPLASH;
+    /* Load now, not after the hold: the bar can then show real work. */
+    start_level(a, 1);
 }
 
 static void draw_splash(app *a)
 {
     SDL_Renderer *r = a->renderer;
     fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 0, 0, 0, 255 });
-    if (a->splash_art) {
+    const bb_level *level = current_level(a);
+
+    double preview = 0.0;
+    if (a->sprites.keyframes.loop_count > 0) {
+        preview = a->sprites.keyframes.loops[0].timestamp;
+    }
+    /* Pump the sheet decode and upload even under the splash. The black fill
+     * after it hides the frame, so a transparent splash cannot show the level
+     * behind it. */
+    bb_sprites_draw(&a->sprites, r, preview, SCREEN_W, SCREEN_H);
+    if (!a->load_ready && a->splash_art) {
+        fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 0, 0, 0, 255 });
         SDL_RenderCopy(r, a->splash_art, NULL, NULL);
     }
-    const bb_level *level = current_level(a);
+
     if (level) {
         draw_text(r, 40, SCREEN_H - 94, 2, level->title, COL_TEXT);
     }
     draw_loading_bar(a, 40, SCREEN_H - 52, 280, 8);
-    draw_text(r, SCREEN_W - 40 - text_width("A START", 1), SCREEN_H - 40, 1, "A START",
+    draw_text(r, SCREEN_W - 40 - text_width("LOADING", 1), SCREEN_H - 40, 1, "LOADING",
               (SDL_Color){ 110, 110, 122, 255 });
 }
 
@@ -2560,9 +2746,51 @@ static void draw_difficulty(app *a)
     fill_disc(r, 78, 668, 26, (SDL_Color){ 58, 58, 70, 255 });
     draw_chevron(r, 64, 656, -1, COL_TEXT);
 
-    draw_text(r, SCREEN_W - 92 - text_width("MODIFIERS", 3), 638, 3, "MODIFIERS",
+    char modifiers[48];
+    snprintf(modifiers, sizeof(modifiers), "MODIFIERS  %.1fx", a->note_speed / 100.0);
+    draw_text(r, SCREEN_W - 92 - text_width(modifiers, 3), 638, 3, modifiers,
               (SDL_Color){ 130, 130, 140, 255 });
     draw_chevron(r, 1206, 646, 1, COL_TEXT);
+    draw_text(r, 64, SCREEN_H - 58, 1, "L/R MODIFIERS   A PLAY   B BACK", COL_DIM);
+}
+
+/* Note speed, no HUD and no beat bar. Opened with a shoulder button on the
+ * difficulty screen, so the choices apply to the run that follows. */
+static void draw_modifiers(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    draw_difficulty(a);
+
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
+    fill(r, 0, 0, SCREEN_W, SCREEN_H, (SDL_Color){ 0, 0, 0, 190 });
+    SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+
+    const int px = 380, py = 120, pw = 520, ph = 430;
+    fill_rounded(r, px - 3, py - 3, pw + 6, ph + 6, 18, (SDL_Color){ 118, 118, 132, 235 });
+    fill_rounded(r, px, py, pw, ph, 16, (SDL_Color){ 12, 12, 16, 252 });
+    draw_text_centered(r, px + pw / 2, py + 26, 5, "MODIFIERS", COL_TEXT);
+
+    static const char *const labels[3] = { "NOTE SPEED", "NO HUD", "NO BEAT BAR" };
+    for (int i = 0; i < 3; i++) {
+        int y = py + 120 + i * 78;
+        int selected = i == a->settings_row;
+        if (selected) {
+            fill(r, px + 16, y - 12, pw - 32, 54, (SDL_Color){ 34, 34, 42, 255 });
+        }
+        draw_text(r, px + 34, y, 2, labels[i], selected ? COL_TEXT : COL_DIM);
+        char value[24];
+        if (i == 0) {
+            snprintf(value, sizeof(value), "%.1fx", a->note_speed / 100.0);
+        } else if (i == 1) {
+            snprintf(value, sizeof(value), "%s", a->no_hud ? "ON" : "OFF");
+        } else {
+            snprintf(value, sizeof(value), "%s", a->no_beatbar ? "ON" : "OFF");
+        }
+        draw_text(r, px + pw - 34 - text_width(value, 2), y, 2, value, COL_TEXT);
+    }
+
+    draw_text_centered(r, px + pw / 2, py + ph - 34, 1,
+                      "LEFT/RIGHT CHANGE   A TOGGLE   B BACK", COL_DIM);
 }
 
 typedef struct {
@@ -2725,6 +2953,139 @@ static void draw_mods(app *a)
               (SDL_Color){ 105, 105, 120, 255 });
 }
 
+/* --------------------------------------------------------- extras and shop */
+
+typedef struct {
+    const char *name;
+    const char *desc;
+    int price;
+    unsigned bit;
+} shop_entry;
+
+static const shop_entry SHOP[] = {
+    { "JASMINE TOY", "SQUEAKY TOY FOR THE TOYS TAB", 500, 1u },
+    { "NEON LANES", "BRIGHT NOTE COLOURS IN PLAY", 800, 2u },
+};
+#define SHOP_COUNT ((int)(sizeof(SHOP) / sizeof(SHOP[0])))
+
+static void gallery_mark(app *a)
+{
+    a->gallery_views++;
+    settings_save(a);
+    if (a->gallery_views >= 3) {
+        achievement_unlock(a, 3);
+    }
+}
+
+static void draw_extras(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    draw_stage_backdrop(r);
+    draw_text(r, 64, 54, 7, "EXTRAS", COL_TEXT);
+    draw_text(r, 66, 132, 2, "SPECIAL FEATURES", COL_DIM);
+
+    static const char *const rows[2] = { "GALLERY", "TOYS" };
+    static const char *const notes[2] = { "LEVEL ART FROM YOUR INSTALL",
+                                          "JASMINE, IF YOU BOUGHT THE TOY" };
+    for (int i = 0; i < 2; i++) {
+        int y = 230 + i * 110;
+        int selected = i == a->extras_index;
+        if (selected) {
+            fill(r, 52, y - 14, SCREEN_W - 104, 88, (SDL_Color){ 36, 36, 46, 255 });
+            fill(r, 52, y - 14, 4, 88, COL_TEXT);
+        }
+        draw_text(r, 76, y, 4, rows[i], selected ? COL_TEXT : COL_DIM);
+        draw_text(r, 76, y + 46, 1, notes[i], COL_DIM);
+    }
+
+    char footer[120];
+    snprintf(footer, sizeof(footer), "%d/%d ACHIEVEMENTS   %d HONKS",
+             (int)__builtin_popcount(a->achievements), ACHIEVEMENT_COUNT, a->honks);
+    draw_text(r, 64, SCREEN_H - 34, 1, footer, (SDL_Color){ 105, 105, 120, 255 });
+    draw_text(r, SCREEN_W - 40 - text_width("D-PAD SELECT   A CONFIRM   B BACK", 1), SCREEN_H - 34, 1,
+              "D-PAD SELECT   A CONFIRM   B BACK", COL_DIM);
+}
+
+static void draw_gallery(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    draw_stage_backdrop(r);
+    draw_text(r, 64, 44, 7, "GALLERY", COL_TEXT);
+
+    int count = a->install.level_count;
+    if (count <= 0) {
+        draw_text_centered(r, SCREEN_W / 2, 340, 3, "NO ART FOUND", COL_DIM);
+        draw_text(r, 64, SCREEN_H - 58, 1, "B BACK", COL_DIM);
+        return;
+    }
+    if (a->gallery_index < 0) {
+        a->gallery_index = 0;
+    }
+    if (a->gallery_index >= count) {
+        a->gallery_index = count - 1;
+    }
+    const bb_level *level = &a->install.levels[a->gallery_index];
+
+    int cx = SCREEN_W / 2;
+    int cy = 330;
+    fill_disc(r, cx, cy, 214, (SDL_Color){ 22, 22, 28, 255 });
+    draw_disc_ring(r, cx, cy, 214, 6, (SDL_Color){ 70, 70, 84, 255 });
+    SDL_Texture *art = portrait_for(a, a->gallery_index);
+    if (art) {
+        SDL_Rect dst = { cx - 204, cy - 204, 408, 408 };
+        SDL_RenderCopy(r, art, NULL, &dst);
+    } else {
+        draw_text_centered(r, cx, cy - 12, 3, "NO ART", COL_DIM);
+    }
+
+    draw_text_centered(r, cx, 570, 4, level->title, COL_TEXT);
+    char meta[120];
+    snprintf(meta, sizeof(meta), "%d / %d", a->gallery_index + 1, count);
+    draw_text_centered(r, cx, 612, 2, meta, COL_DIM);
+    draw_chevron(r, cx - 300, 330, -1, (SDL_Color){ 150, 150, 165, 255 });
+    draw_chevron(r, cx + 288, 330, 1, (SDL_Color){ 150, 150, 165, 255 });
+    draw_text(r, 64, SCREEN_H - 58, 1, "LEFT/RIGHT BROWSE   B BACK", COL_DIM);
+}
+
+static void draw_shop(app *a)
+{
+    SDL_Renderer *r = a->renderer;
+    draw_stage_backdrop(r);
+    draw_text(r, 64, 54, 7, "SHOP", COL_TEXT);
+    draw_text(r, 66, 132, 2, "SPEND YOUR EXP", COL_DIM);
+
+    char exp[64];
+    snprintf(exp, sizeof(exp), "%d EXP", g_exp);
+    draw_text(r, SCREEN_W - 58 - text_width(exp, 3), 62, 3, exp, COL_ORANGE);
+
+    for (int i = 0; i < SHOP_COUNT; i++) {
+        const shop_entry *item = &SHOP[i];
+        int y = 210 + i * 130;
+        int selected = i == a->shop_index;
+        int owned = (a->owned & item->bit) != 0;
+        if (selected) {
+            fill(r, 52, y - 16, SCREEN_W - 104, 104, (SDL_Color){ 36, 36, 46, 255 });
+            fill(r, 52, y - 16, 4, 104, COL_TEXT);
+        }
+        draw_text(r, 76, y, 4, item->name, selected ? COL_TEXT : COL_DIM);
+        draw_text(r, 76, y + 46, 1, item->desc, COL_DIM);
+        char price[48];
+        if (owned) {
+            snprintf(price, sizeof(price), "OWNED");
+        } else {
+            snprintf(price, sizeof(price), "%d EXP", item->price);
+        }
+        SDL_Color color = owned ? (SDL_Color){ 120, 220, 140, 255 }
+                                : (g_exp >= item->price ? COL_TEXT : (SDL_Color){ 150, 90, 90, 255 });
+        draw_text(r, SCREEN_W - 84 - text_width(price, 3), y + 24, 3, price, color);
+        if (selected && !owned && g_exp >= item->price) {
+            draw_text(r, SCREEN_W - 84 - text_width("A BUY", 1), y + 66, 1, "A BUY", COL_TEXT);
+        }
+    }
+
+    draw_text(r, 64, SCREEN_H - 58, 1, "D-PAD SELECT   A BUY   B BACK", COL_DIM);
+}
+
 /* Text-only achievements browser: no icon assets are exposed by the game. */
 static void draw_achievements(app *a)
 {
@@ -2820,11 +3181,13 @@ static int settings_rows(int section)
     case 0:
         return 4; /* master, music, sfx, voice */
     case 1:
-        return 2;
+        return 3; /* note scroll, audio offset, skip cutscenes */
     case 3:
-        return 4; /* skip ending, botplay, streamer mode, unlock all */
+        return 5; /* skip ending, botplay, streamer, logging, unlock all */
     case 2:
         return 5; /* four lanes + pause */
+    case 4:
+        return 1; /* honk */
     default:
         return 0;
     }
@@ -2927,8 +3290,10 @@ static void settings_adjust_volume(app *a, int delta)
 static void draw_options(app *a)
 {
     SDL_Renderer *r = a->renderer;
-    if (a->options_from_pause) {
+    if (a->options_from_pause == 1) {
         draw_play(a);
+    } else if (a->options_from_pause == 2) {
+        draw_extras(a);
     } else {
         draw_title(a);
     }
@@ -2984,17 +3349,24 @@ static void draw_options(app *a)
             draw_text(r, right - text_width(text, 2), y, 2, text, value_color);
         }
     } else if (a->settings_section == 1) {
-        static const char *const labels[2] = { "NOTE SCROLL", "SKIP CUTSCENES" };
-        const int values[2] = { a->scroll_side, a->skip_cutscenes };
-        for (int i = 0; i < 2; i++) {
-            int y = 310 + i * 64;
+        static const char *const labels[3] = { "NOTE SCROLL", "AUDIO OFFSET", "SKIP CUTSCENES" };
+        for (int i = 0; i < 3; i++) {
+            int y = 300 + i * 62;
             if (i == a->settings_row) {
                 fill(r, px + 14, y - 10, pw - 28, 46, (SDL_Color){ 34, 34, 42, 255 });
             }
             draw_text(r, cx, y, 2, labels[i], i == a->settings_row ? COL_TEXT : dim);
-            const char *text = i == 0 ? (values[i] ? "SIDEWAYS" : "DOWN") : (values[i] ? "ON" : "OFF");
+            char text[24];
+            if (i == 0) {
+                snprintf(text, sizeof(text), "%s", a->scroll_side ? "SIDEWAYS" : "DOWN");
+            } else if (i == 1) {
+                snprintf(text, sizeof(text), "%+d MS", a->audio_offset);
+            } else {
+                snprintf(text, sizeof(text), "%s", a->skip_cutscenes ? "ON" : "OFF");
+            }
             draw_text(r, right - text_width(text, 2), y, 2, text, value_color);
         }
+        draw_text(r, cx, 520, 1, "RAISE THE OFFSET IF THE SOUND COMES AFTER THE NOTES.", dim);
     } else if (a->settings_section == 2) {
         static const char *const labels[5] = { "LANE 1", "LANE 2", "LANE 3", "LANE 4", "PAUSE" };
         for (int i = 0; i < 5; i++) {
@@ -3016,12 +3388,13 @@ static void draw_options(app *a)
         }
         draw_text(r, cx, 590, 1, "A STARTS A REBIND. IT SAVES IMMEDIATELY.", dim);
     } else if (a->settings_section == 3) {
-        static const char *const labels[4] = { "SKIP TO ENDING", "BOTPLAY", "STREAMER MODE",
-                                               "UNLOCK ALL" };
-        for (int i = 0; i < 4; i++) {
-            int y = 310 + i * 64;
+        static const char *const labels[5] = { "SKIP TO ENDING", "BOTPLAY", "STREAMER MODE",
+                                               "LOGGING", "UNLOCK ALL" };
+        static const char *const levels[3] = { "OFF", "ON", "DEBUG" };
+        for (int i = 0; i < 5; i++) {
+            int y = 292 + i * 56;
             if (i == a->settings_row) {
-                fill(r, px + 14, y - 10, pw - 28, 46, (SDL_Color){ 34, 34, 42, 255 });
+                fill(r, px + 14, y - 10, pw - 28, 44, (SDL_Color){ 34, 34, 42, 255 });
             }
             draw_text(r, cx, y, 2, labels[i], i == a->settings_row ? COL_TEXT : dim);
             char text[64];
@@ -3031,12 +3404,14 @@ static void draw_options(app *a)
                 snprintf(text, sizeof(text), "%s", a->botplay ? "ON" : "OFF");
             } else if (i == 2) {
                 snprintf(text, sizeof(text), "%s", a->streamer_mode ? "ON" : "OFF");
+            } else if (i == 3) {
+                snprintf(text, sizeof(text), "%s", levels[a->log_level < 0 ? 0 : (a->log_level > 2 ? 2 : a->log_level)]);
             } else {
                 snprintf(text, sizeof(text), "%d LEVELS", a->install.level_count);
             }
             draw_text(r, right - text_width(text, 2), y, 2, text, value_color);
         }
-        draw_text(r, cx, 590, 1, "DEV CHANGES SAVE IMMEDIATELY.", dim);
+        draw_text(r, cx, 590, 1, "DEV CHANGES SAVE IMMEDIATELY. DEBUG LOGS EVERY FRAME.", dim);
     } else {
         draw_text_centered(r, px + pw / 2, 390, 3, "COMING SOON :3", (SDL_Color){ 170, 170, 185, 255 });
     }
@@ -3196,6 +3571,8 @@ int main(int argc, char **argv)
     a.bind_lane[3] = SDL_CONTROLLER_BUTTON_X;
     a.bind_pause = SDL_CONTROLLER_BUTTON_START;
     a.unlocked_levels = 1; /* only the first Cathy is open on a fresh save */
+    a.note_speed = 100;
+    a.log_level = 1;
 
     log_open();
     settings_load(&a);
@@ -3274,7 +3651,7 @@ int main(int argc, char **argv)
                 }
             }
             if (a.install.level_count > 0) {
-                start_level(&a);
+                start_level(&a, 0);
             }
         }
     }
@@ -3380,6 +3757,91 @@ int main(int argc, char **argv)
             break;
         }
 
+        case VIEW_EXTRAS:
+            if (pressed(a.pad_now.up, a.pad_prev.up) && a.extras_index > 0) {
+                a.extras_index--;
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.down, a.pad_prev.down) && a.extras_index + 1 < 2) {
+                a.extras_index++;
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                audio_sfx_play(BB_SFX_CONFIRM);
+                if (a.extras_index == 0) {
+                    a.gallery_index = 0;
+                    a.view = VIEW_GALLERY;
+                    gallery_mark(&a);
+                } else {
+                    a.settings_section = 4;
+                    a.settings_row = 0;
+                    a.binding = -1;
+                    a.options_from_pause = 2;
+                    a.view = VIEW_OPTIONS;
+                }
+            }
+            if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                audio_sfx_play(BB_SFX_MOVE);
+                a.view = VIEW_TITLE;
+            }
+            if (a.view == VIEW_EXTRAS) {
+                draw_extras(&a);
+            }
+            break;
+
+        case VIEW_GALLERY:
+            if (pressed(a.pad_now.left, a.pad_prev.left) && a.gallery_index > 0) {
+                a.gallery_index--;
+                gallery_mark(&a);
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.right, a.pad_prev.right) &&
+                a.gallery_index + 1 < a.install.level_count) {
+                a.gallery_index++;
+                gallery_mark(&a);
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                audio_sfx_play(BB_SFX_MOVE);
+                a.view = VIEW_EXTRAS;
+            }
+            if (a.view == VIEW_GALLERY) {
+                draw_gallery(&a);
+            }
+            break;
+
+        case VIEW_SHOP: {
+            if (pressed(a.pad_now.up, a.pad_prev.up) && a.shop_index > 0) {
+                a.shop_index--;
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.down, a.pad_prev.down) && a.shop_index + 1 < SHOP_COUNT) {
+                a.shop_index++;
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                const shop_entry *item = &SHOP[a.shop_index];
+                if (!(a.owned & item->bit) && g_exp >= item->price) {
+                    g_exp -= item->price;
+                    a.owned |= item->bit;
+                    if (item->bit == 1u) {
+                        a.toys |= 1;
+                    }
+                    settings_save(&a);
+                    audio_sfx_play(BB_SFX_CONFIRM);
+                    blog("shop: bought %s for %d exp", item->name, item->price);
+                }
+            }
+            if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                audio_sfx_play(BB_SFX_MOVE);
+                a.view = VIEW_TITLE;
+            }
+            if (a.view == VIEW_SHOP) {
+                draw_shop(&a);
+            }
+            break;
+        }
+
         case VIEW_ACHIEVEMENTS:
             if (pressed(a.pad_now.up, a.pad_prev.up) && a.ach_index > 0) {
                 a.ach_index--;
@@ -3450,10 +3912,26 @@ int main(int argc, char **argv)
                         settings_adjust_volume(&a, 5);
                     }
                 } else if (a.settings_section == 1) {
-                    int toggle = pressed(a.pad_now.left, a.pad_prev.left) ||
-                                 pressed(a.pad_now.right, a.pad_prev.right) ||
-                                 pressed(a.pad_now.a, a.pad_prev.a);
-                    if (toggle) {
+                    int left = pressed(a.pad_now.left, a.pad_prev.left);
+                    int right = pressed(a.pad_now.right, a.pad_prev.right);
+                    int toggle = left || right || pressed(a.pad_now.a, a.pad_prev.a);
+                    if (a.settings_row == 1) {
+                        /* Calibration: 10 ms per press, A resets. */
+                        if (left) {
+                            a.audio_offset -= 10;
+                        } else if (right) {
+                            a.audio_offset += 10;
+                        } else if (pressed(a.pad_now.a, a.pad_prev.a)) {
+                            a.audio_offset = 0;
+                        }
+                        if (a.audio_offset < -300) {
+                            a.audio_offset = -300;
+                        }
+                        if (a.audio_offset > 300) {
+                            a.audio_offset = 300;
+                        }
+                        changed = 1;
+                    } else if (toggle) {
                         if (a.settings_row == 0) {
                             a.scroll_side = !a.scroll_side;
                         } else {
@@ -3480,6 +3958,15 @@ int main(int argc, char **argv)
                             a.streamer_mode = !a.streamer_mode;
                             changed = 1;
                         }
+                    } else if (a.settings_row == 3) {
+                        if (left) {
+                            a.log_level = (a.log_level + 2) % 3;
+                        } else if (right || confirm) {
+                            a.log_level = (a.log_level + 1) % 3;
+                        }
+                        g_log_level = a.log_level;
+                        changed = 1;
+                        blog("logging level set to %d", a.log_level);
                     } else if (confirm && a.unlocked_levels < a.install.level_count) {
                         a.unlocked_levels = a.install.level_count;
                         changed = 1;
@@ -3496,7 +3983,13 @@ int main(int argc, char **argv)
                 }
                 if (pressed(a.pad_now.b, a.pad_prev.b)) {
                     a.binding = -1;
-                    a.view = a.options_from_pause ? VIEW_PLAY : VIEW_TITLE;
+                    if (a.options_from_pause == 2) {
+                        a.view = VIEW_EXTRAS;
+                    } else if (a.options_from_pause == 1) {
+                        a.view = VIEW_PLAY;
+                    } else {
+                        a.view = VIEW_TITLE;
+                    }
                     a.options_from_pause = 0;
                 }
             }
@@ -3593,6 +4086,11 @@ int main(int argc, char **argv)
                 pressed(a.pad_now.left, a.pad_prev.left) || pressed(a.pad_now.right, a.pad_prev.right)) {
                 audio_sfx_play(BB_SFX_MOVE);
             }
+            if (pressed(a.pad_now.l, a.pad_prev.l) || pressed(a.pad_now.r, a.pad_prev.r)) {
+                audio_sfx_play(BB_SFX_MOVE);
+                a.settings_row = 0;
+                a.view = VIEW_MODIFIERS;
+            }
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
                 a.view = level_is_mod(level) ? VIEW_MODS : VIEW_MENU;
             }
@@ -3608,15 +4106,113 @@ int main(int argc, char **argv)
             break;
         }
 
-        case VIEW_SPLASH:
-            if (pressed(a.pad_now.a, a.pad_prev.a) ||
-                now_seconds() - a.splash_started > 1.2) {
-                start_level(&a);
+        case VIEW_MODIFIERS: {
+            if (pressed(a.pad_now.up, a.pad_prev.up) && a.settings_row > 0) {
+                a.settings_row--;
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.down, a.pad_prev.down) && a.settings_row < 2) {
+                a.settings_row++;
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            int changed = 0;
+            if (a.settings_row == 0) {
+                if (pressed(a.pad_now.left, a.pad_prev.left)) {
+                    a.note_speed -= 10;
+                    changed = 1;
+                }
+                if (pressed(a.pad_now.right, a.pad_prev.right)) {
+                    a.note_speed += 10;
+                    changed = 1;
+                }
+                if (a.note_speed < 50) {
+                    a.note_speed = 50;
+                }
+                if (a.note_speed > 200) {
+                    a.note_speed = 200;
+                }
+            } else if (pressed(a.pad_now.left, a.pad_prev.left) ||
+                       pressed(a.pad_now.right, a.pad_prev.right) ||
+                       pressed(a.pad_now.a, a.pad_prev.a)) {
+                if (a.settings_row == 1) {
+                    a.no_hud = !a.no_hud;
+                } else {
+                    a.no_beatbar = !a.no_beatbar;
+                }
+                changed = 1;
+            }
+            if (changed) {
+                settings_save(&a);
+                audio_sfx_play(BB_SFX_MOVE);
+            }
+            if (pressed(a.pad_now.b, a.pad_prev.b)) {
+                audio_sfx_play(BB_SFX_MOVE);
+                a.view = VIEW_DIFFICULTY;
+            }
+            if (a.view == VIEW_MODIFIERS) {
+                draw_modifiers(&a);
+            }
+            break;
+        }
+
+        case VIEW_SPLASH: {
+            double waited = now_seconds() - a.splash_started;
+            if (a.splash_loading) {
+                if (a.audio_decoding) {
+                    int loaded = audio_load_poll();
+                    if (loaded != 0) {
+                        a.audio_decoding = 0;
+                        a.audio_loaded = loaded > 0;
+                        a.audio_pending = loaded > 0;
+                        blog(loaded > 0 ? "audio: decoded during the splash"
+                                        : "audio: background decode failed");
+                    }
+                }
+                double song = a.audio_decoding ? 0.0 : 1.0;
+                double sheet = 1.0;
+                if (a.sprites.loaded) {
+                    sheet = a.sprites.job.ready ? 1.0 : 0.0;
+                }
+                double voice = (a.voice_ready || a.voice_clip_count == 0) ? 1.0 : 0.0;
+                a.load_progress = (float)(0.5 * song + 0.25 * sheet + 0.25 * voice);
+
+                /* Do not wait on a bad sheet forever: after 2.5 s the splash
+                 * can hand over to the animation anyway. */
+                int ready = !a.audio_decoding && (sheet >= 1.0 || waited > 2.5) && voice >= 1.0;
+                if (ready) {
+                    a.load_ready = 1;
+                    a.load_progress = 1.0f;
+                }
+                if ((ready && (waited >= 1.2 || pressed(a.pad_now.a, a.pad_prev.a))) ||
+                    waited > 8.0) {
+                    const bb_level *level = current_level(&a);
+                    double audio_off = (double)a.audio_offset / 1000.0;
+                    a.song_started = now_seconds();
+                    a.lead_in = a.pending_skip ? 0.0 : LEAD_IN_SEC;
+                    a.lead_in_at = a.song_started + a.lead_in;
+                    if (a.pending_skip) {
+                        a.skip_started = a.song_started;
+                        a.song_time = a.skip_start_time -
+                                      (level ? level->song_offset : 0.0) - audio_off;
+                    } else {
+                        a.skip_started = -1.0;
+                        a.song_time = -(level ? level->song_offset : 0.0) - a.lead_in - audio_off;
+                    }
+                    a.load_progress = 1.0f;
+                    a.splash_loading = 0;
+                    a.seen_scene_transitions = a.sprites.transitions;
+                    a.view = VIEW_PLAY;
+                    blog("splash: level ready in %.1fs", waited);
+                }
+            } else if (pressed(a.pad_now.a, a.pad_prev.a) || waited > 1.2) {
+                /* No load was queued (missing level): use the old path. */
+                start_level(&a, 0);
             }
             if (a.view == VIEW_SPLASH) {
                 draw_splash(&a);
             }
             break;
+        }
 
         case VIEW_CUTSCENE: {
             if (pressed(a.pad_now.b, a.pad_prev.b)) {
@@ -3707,7 +4303,7 @@ int main(int argc, char **argv)
                         case 1:
                             blog("restart %s at t=%.2f", level ? level->id : "?", a.song_time);
                             abandon_run(&a, VIEW_PLAY);
-                            start_level(&a);
+                            start_level(&a, 0);
                             break;
                         case 2:
                             a.options_from_pause = 1;
@@ -3755,9 +4351,10 @@ int main(int argc, char **argv)
                         a.song_started = now_seconds();
                         a.lead_in_at = a.song_started + a.lead_in;
                     }
+                    double audio_off = (double)a.audio_offset / 1000.0;
                     if (a.skip_started >= 0.0) {
                         a.song_time = a.skip_start_time + (now_seconds() - a.skip_started) -
-                                      (level ? level->song_offset : 0.0);
+                                      (level ? level->song_offset : 0.0) - audio_off;
                     } else {
                         double elapsed = now_seconds() - a.song_started;
                         if (a.audio_pending && now_seconds() >= a.lead_in_at) {
@@ -3774,7 +4371,7 @@ int main(int argc, char **argv)
                         }
                         double clock = (a.audio_loaded && !a.audio_pending) ? audio_position()
                                                                            : elapsed - a.lead_in;
-                        a.song_time = clock - (level ? level->song_offset : 0.0);
+                        a.song_time = clock - (level ? level->song_offset : 0.0) - audio_off;
                     }
                 }
                 if (a.botplay || a.selftest) {
@@ -3857,7 +4454,7 @@ int main(int argc, char **argv)
         double frame_ms = (now_seconds() - frame_started) * 1000.0;
         if (frame_ms > 30.0 && a.slow_frames < 200) {
             a.slow_frames++;
-            blog("slow frame %.1fms view=%d act=%d upload=%d ready=%d", frame_ms, a.view,
+            bb_log_debug("slow frame %.1fms view=%d act=%d upload=%d ready=%d", frame_ms, a.view,
                  a.sprites.loop_index, a.sprites.upload.texture != NULL, a.sprites.ready.texture != NULL);
         }
     }
@@ -3879,6 +4476,7 @@ int main(int argc, char **argv)
     if (a.splash_art) {
         SDL_DestroyTexture(a.splash_art);
     }
+    voice_join(&a);
     audio_unload();
     if (a.pad) {
         SDL_GameControllerClose(a.pad);

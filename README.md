@@ -16,7 +16,7 @@
   <a href="https://github.com/Bizzerowasnotavailable/beatbanger-nx/stargazers">
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=flat-square&logo=github&color=e0a020">
   </a>
-  <img alt="version" src="https://img.shields.io/badge/version-7.6.0-e0a020?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-7.7.0-e0a020?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo%20Switch-e60012?style=flat-square">
   <img alt="language" src="https://img.shields.io/badge/language-C99-00599C?style=flat-square">
 </p>
@@ -51,15 +51,21 @@ sha256sum -c SHA256SUMS
 
 - Native four-lane rhythm loop with judgement, combo, score, accuracy and four lives.
 - A short lead-in before every song, so the first note is never on the downbeat.
+- Audio offset in 10 ms steps, for TVs and speakers that play the sound late.
+- Difficulty modifiers: note speed, no HUD and no beat bar.
 - Chart-clock-locked OGG playback, hit SFX and a menu loop from your install.
 - Sprite sheets, camera keys and layered backgrounds driven by `keyframes.cfg`.
 - Pre and post photo cutscenes with panels, dialogue and mixed audio.
-- Climax cutscenes with lookahead video decoding for smooth 24 fps playback.
+- Climax cutscenes decoded on a worker, with a frame queue for smooth playback.
+- Loading starts at the splash, with real song, sheet and voice progress and the
+  level art until the first animation frame is ready.
+- Voice clips decode on a worker, so note moans do not stall the chart clock.
+- Atomic settings saves, and DEV > LOGGING sets OFF, ON or DEBUG.
 - Retail-style victory screen, `LEVEL FAILED` screen and sequential level unlocks.
 - Pause menu with a 3-2-1 resume countdown and a sectioned settings overlay.
 - Text achievements with persisted unlocks and an on-screen unlock popup.
 - Streamer mode hides gameplay art and climax videos while keeping the note HUD.
-- Mod support for Beat Banger 2.x packs, using the same native engine as retail levels.
+- Mod support for Beat Banger 2.x packs and legacy 1.x `chart.cfg` packs.
 
 ## Game files on the SD card
 
@@ -100,7 +106,7 @@ A pack normally contains `act.cfg` and one or more level folders such as
 - Mods can use charts, songs, voice banks, sprite sheets, backgrounds,
   shutter/climax audio, cutscenes and `.ogv` videos.
 - Extra level folders inside a pack are picked up automatically.
-- Legacy 1.x packs with a top-level `chart.cfg` are not read yet.
+- Legacy 1.x packs with a top-level `chart.cfg` and `song.ogg` are read.
 - No mod content is bundled with this project.
 
 ## Achievements
@@ -116,18 +122,50 @@ with unlock state saved to the settings file.
 
 ## Progression
 
-**22 of 25 milestones complete (88%).** The remaining work is optional retail
-shell content:
+**30 of 33 milestones complete (91%).** The remaining rows are optional retail
+shell screens, not missing gameplay.
 
 ```text
-██████████████████████░░░  88%   (22 of 25 milestones)
+███████████████████████░░  91%   (30 of 33 milestones)
 ```
 
-- Extras hub
-- Shop
-- Remaining main-menu entries
+| # | Milestone | State |
+|---|-----------|:-----:|
+| 1 | Repository, staging tool, first `.nro` | ✅ done |
+| 2 | Portable C99 engine core: config, charts, judgement, scoring | ✅ done |
+| 3 | Install discovery and integrity modes (drag and drop, SHA-256 manifest) | ✅ done |
+| 4 | Scoped discovery and data boot | ✅ done |
+| 5 | OGG playback on the chart clock, hit SFX | ✅ done |
+| 6 | Sprite sheets, camera keys and background layers | ✅ done |
+| 7 | Difficulty screen and chart handling | ✅ done |
+| 8 | Core play loop: judgement, combo, score, accuracy, four lives | ✅ done |
+| 9 | Pause menu with 3-2-1 resume countdown | ✅ done |
+| 10 | Level select carousel, volume tabs, coming-soon cards | ✅ done |
+| 11 | Per-level splash screens | ✅ done |
+| 12 | Pre/post photo cutscenes with dialogue and audio | ✅ done |
+| 13 | Climax video/audio handover | ✅ done |
+| 14 | Victory and `LEVEL FAILED` screens | ✅ done |
+| 15 | Global (S)EXP ranks | ✅ done |
+| 16 | Settings, rank and unlocks saved to a file | ✅ done |
+| 17 | Sectioned settings overlay (audio/gameplay/controls/dev/toys) | ✅ done |
+| 18 | Sequential level unlocks with DEV unlock-all | ✅ done |
+| 19 | Miss taunts and act/climax blink transitions | ✅ done |
+| 20 | Extras hub screen | 🔲 not started |
+| 21 | Shop | 🔲 not started |
+| 22 | Mod support (2.x mod packs, MODS tab) | ✅ done |
+| 23 | Achievements screen | ✅ done |
+| 24 | Complete main menu (all entries enabled) | 🔲 not started |
+| 25 | Real hardware boot test | ✅ done |
+| 26 | Audio offset in 10 ms steps | ✅ done |
+| 27 | Difficulty modifiers: note speed, NO HUD, NO BEAT BAR | ✅ done |
+| 28 | Async voice banks for note-triggered moans | ✅ done |
+| 29 | Climax video frame worker with a four-frame queue | ✅ done |
+| 30 | Atomic settings save (temp file and rename) | ✅ done |
+| 31 | Legacy 1.x mod packs (`chart.cfg` and `song.ogg`) | ✅ done |
+| 32 | Device log levels (OFF / ON / DEBUG) | ✅ done |
+| 33 | Functional loading screen with real progress and level art | ✅ done |
 
-See [JOURNEY.md](JOURNEY.md) for release notes and boot logs.
+Detailed notes and boot logs live in [JOURNEY.md](JOURNEY.md).
 
 ## Building
 

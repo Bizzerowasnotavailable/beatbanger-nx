@@ -85,13 +85,29 @@ static AVCodecContext *g_codec_ctx = NULL;
 static int g_video_stream = -1;
 static int g_audio_stream = -1;
 static struct SwsContext *g_sws_ctx = NULL;
-static AVFrame *g_frame = NULL;      /* decoded YUV frame on screen */
-static AVFrame *g_rgb_frame = NULL;  /* converted RGBA frame on screen */
-static AVFrame *g_next_frame = NULL; /* one frame decoded ahead */
-static AVFrame *g_next_rgb = NULL;   /* converted frame decoded ahead */
-static int g_have_next = 0;
-static double g_next_pts = 0.0;
-static int g_rgb_ready = 0;
+/* Decode runs on its own worker. The worker converts YUV to RGBA at the
+ * screen size and fills a small ring; the main thread only uploads. */
+#define VIDEO_QUEUE 4
+#define VIDEO_OUT_W 1280
+#define VIDEO_OUT_H 720
+
+typedef struct {
+    uint8_t *pixels;
+    double pts;
+} video_slot;
+
+static video_slot g_queue[VIDEO_QUEUE];
+static int g_queue_count = 0;
+static int g_queue_head = 0;
+static SDL_mutex *g_frame_lock = NULL;
+static SDL_cond *g_frame_cond = NULL;
+static SDL_Thread *g_frame_thread = NULL;
+static int g_frame_quit = 0;
+static int g_frame_eos = 0;
+static int g_shown_valid = 0;
+static AVFrame *g_decode_frame = NULL;
+static int g_out_w = 0;
+static int g_out_h = 0;
 static SDL_Texture *g_texture = NULL;
 static SDL_Renderer *g_renderer = NULL;
 static int g_texture_w = 0;
@@ -196,10 +212,51 @@ static int decode_next_into(AVFrame *frame, double *out_pts)
     return 0;
 }
 
-static void convert_frame(AVFrame *src, AVFrame *dst)
+static void convert_into(AVFrame *src, uint8_t *pixels)
 {
+    uint8_t *dst_data[4] = { pixels, NULL, NULL, NULL };
+    int dst_linesize[4] = { g_out_w * 4, 0, 0, 0 };
     sws_scale(g_sws_ctx, (const uint8_t * const *)src->data, src->linesize, 0,
-              g_codec_ctx->height, dst->data, dst->linesize);
+              g_codec_ctx->height, dst_data, dst_linesize);
+}
+
+static int video_frame_worker(void *data)
+{
+    (void)data;
+    AVFrame *frame = av_frame_alloc();
+    if (!frame) {
+        return 0;
+    }
+    while (1) {
+        SDL_LockMutex(g_frame_lock);
+        while (g_queue_count >= VIDEO_QUEUE && !g_frame_quit) {
+            SDL_CondWait(g_frame_cond, g_frame_lock);
+        }
+        if (g_frame_quit) {
+            SDL_UnlockMutex(g_frame_lock);
+            break;
+        }
+        int slot = (g_queue_head + g_queue_count) % VIDEO_QUEUE;
+        SDL_UnlockMutex(g_frame_lock);
+
+        av_frame_unref(frame);
+        double pts = 0.0;
+        if (!decode_next_into(frame, &pts)) {
+            SDL_LockMutex(g_frame_lock);
+            g_frame_eos = 1;
+            SDL_CondSignal(g_frame_cond);
+            SDL_UnlockMutex(g_frame_lock);
+            break;
+        }
+        convert_into(frame, g_queue[slot].pixels);
+
+        SDL_LockMutex(g_frame_lock);
+        g_queue[slot].pts = pts;
+        g_queue_count++;
+        SDL_UnlockMutex(g_frame_lock);
+    }
+    av_frame_free(&frame);
+    return 0;
 }
 
 static int video_open_internal(const char *path, SDL_Renderer *renderer, int close_first)
@@ -359,27 +416,30 @@ static int video_open_internal(const char *path, SDL_Renderer *renderer, int clo
         g_duration = (double)g_fmt_ctx->duration / (double)AV_TIME_BASE;
     }
 
-    g_frame = av_frame_alloc();
-    g_rgb_frame = av_frame_alloc();
-    g_next_frame = av_frame_alloc();
-    g_next_rgb = av_frame_alloc();
-    if (!g_frame || !g_rgb_frame || !g_next_frame || !g_next_rgb) {
+    g_decode_frame = av_frame_alloc();
+    if (!g_decode_frame) {
         snprintf(g_last_error, sizeof(g_last_error), "av_frame_alloc failed");
         video_close();
         return -1;
     }
 
-    if (av_image_alloc(g_rgb_frame->data, g_rgb_frame->linesize,
-                       g_codec_ctx->width, g_codec_ctx->height, AV_PIX_FMT_RGBA, 1) < 0 ||
-        av_image_alloc(g_next_rgb->data, g_next_rgb->linesize,
-                       g_codec_ctx->width, g_codec_ctx->height, AV_PIX_FMT_RGBA, 1) < 0) {
-        snprintf(g_last_error, sizeof(g_last_error), "av_image_alloc failed");
-        video_close();
-        return -1;
+    /* Convert at screen size, not at the clip size: the TV cannot show more
+     * than 1280x720, and a smaller frame uploads and scales faster. */
+    g_out_w = g_codec_ctx->width > VIDEO_OUT_W ? VIDEO_OUT_W : g_codec_ctx->width;
+    g_out_h = g_codec_ctx->height * g_out_w / g_codec_ctx->width;
+    if (g_out_h > VIDEO_OUT_H) {
+        g_out_h = VIDEO_OUT_H;
+        g_out_w = g_codec_ctx->width * g_out_h / g_codec_ctx->height;
+    }
+    if (g_out_w & 1) {
+        g_out_w--;
+    }
+    if (g_out_h & 1) {
+        g_out_h--;
     }
 
     g_sws_ctx = sws_getContext(g_codec_ctx->width, g_codec_ctx->height, g_codec_ctx->pix_fmt,
-                               g_codec_ctx->width, g_codec_ctx->height, AV_PIX_FMT_RGBA,
+                               g_out_w, g_out_h, AV_PIX_FMT_RGBA,
                                SWS_BILINEAR, NULL, NULL, NULL);
     if (!g_sws_ctx) {
         snprintf(g_last_error, sizeof(g_last_error), "sws_getContext failed");
@@ -387,16 +447,38 @@ static int video_open_internal(const char *path, SDL_Renderer *renderer, int clo
         return -1;
     }
 
-    g_texture_w = g_codec_ctx->width;
-    g_texture_h = g_codec_ctx->height;
-
-    /* Decode the first frame so the texture can be created immediately. */
+    g_texture_w = g_out_w;
+    g_texture_h = g_out_h;
     g_frame_index = 0;
-    g_have_next = 0;
-    g_rgb_ready = 0;
-    g_have_frame = decode_next_into(g_frame, &g_frame_pts);
+    g_frame_eos = 0;
+    g_queue_count = 0;
+    g_queue_head = 0;
+    g_shown_valid = 0;
+    g_frame_quit = 0;
+    g_frame_lock = SDL_CreateMutex();
+    g_frame_cond = SDL_CreateCond();
+    if (!g_frame_lock || !g_frame_cond) {
+        snprintf(g_last_error, sizeof(g_last_error), "video queue init failed");
+        video_close();
+        return -1;
+    }
+    for (int i = 0; i < VIDEO_QUEUE; i++) {
+        g_queue[i].pixels = (uint8_t *)malloc((size_t)g_out_w * (size_t)g_out_h * 4);
+        if (!g_queue[i].pixels) {
+            snprintf(g_last_error, sizeof(g_last_error), "out of memory for video frames");
+            video_close();
+            return -1;
+        }
+        g_queue[i].pts = 0.0;
+    }
 
     g_open = 1;
+    g_frame_thread = SDL_CreateThreadWithStackSize(video_frame_worker, "bb-video-frame", 1024 * 1024, NULL);
+    if (!g_frame_thread) {
+        snprintf(g_last_error, sizeof(g_last_error), "video worker failed");
+        video_close();
+        return -1;
+    }
     g_last_error[0] = '\0';
     return 0;
 }
@@ -412,9 +494,11 @@ static int video_open_worker(void *data)
     if (video_open_internal(g_open_path, g_open_renderer, 0) == 0) {
         video_audio_open();
     }
-    SDL_LockMutex(g_open_lock);
-    g_open_busy = 0;
-    SDL_UnlockMutex(g_open_lock);
+    if (g_open_lock) {
+        SDL_LockMutex(g_open_lock);
+        g_open_busy = 0;
+        SDL_UnlockMutex(g_open_lock);
+    }
     return 0;
 }
 
@@ -454,80 +538,56 @@ int video_open_wait(void)
     return video_is_open() ? 0 : -1;
 }
 
-/* Decode and convert the following frame while the current one is on screen,
- * after the frame has been presented. This keeps the expensive Theora decode
- * and YUV->RGBA conversion off the next frame's deadline. */
+/* Kept for the caller: the worker already decodes ahead. */
 void video_prefetch(void)
 {
-    if (!g_open || !g_have_frame || g_have_next) {
-        return;
-    }
-    av_frame_unref(g_next_frame);
-    if (!decode_next_into(g_next_frame, &g_next_pts)) {
-        return;
-    }
-    convert_frame(g_next_frame, g_next_rgb);
-    g_have_next = 1;
 }
 
 int video_set_time(double t)
 {
-    if (!g_open) {
+    if (!g_open || !g_frame_lock) {
         return -1;
     }
     if (g_duration > 0.0 && t >= g_duration) {
         return -1;
     }
 
-    /* Advance until the current frame's pts reaches t. The normal path swaps
-     * in the already-decoded lookahead frame; only a time jump decodes on the
-     * spot. At end of stream the last frame stays visible until duration. */
-    while (g_have_frame && g_frame_pts < t) {
-        if (!g_have_next) {
-            av_frame_unref(g_next_frame);
-            if (!decode_next_into(g_next_frame, &g_next_pts)) {
-                break;
-            }
-            convert_frame(g_next_frame, g_next_rgb);
-            g_have_next = 1;
+    int drop = 0;
+    SDL_LockMutex(g_frame_lock);
+    int chosen = -1;
+    for (int n = 0; n < g_queue_count; n++) {
+        int i = (g_queue_head + n) % VIDEO_QUEUE;
+        if (g_queue[i].pts <= t + 0.0005) {
+            chosen = i;
+            drop = n + 1;
+        } else {
+            break;
         }
-        AVFrame *frame_swap = g_frame;
-        g_frame = g_next_frame;
-        g_next_frame = frame_swap;
-        AVFrame *rgb_swap = g_rgb_frame;
-        g_rgb_frame = g_next_rgb;
-        g_next_rgb = rgb_swap;
-        double pts_swap = g_frame_pts;
-        g_frame_pts = g_next_pts;
-        g_next_pts = pts_swap;
-        g_have_next = 0;
-        g_rgb_ready = 1;
     }
+    if (chosen >= 0) {
+        /* NOTE: SDL_PIXELFORMAT_ABGR8888 on little-endian (Switch ARM) expects
+         * pixels in memory as [R, G, B, A], which matches FFmpeg's
+         * AV_PIX_FMT_RGBA output byte-for-byte. */
+        if (!g_texture) {
+            g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888,
+                                          SDL_TEXTUREACCESS_STREAMING,
+                                          g_texture_w, g_texture_h);
+        }
+        if (g_texture) {
+            SDL_UpdateTexture(g_texture, NULL, g_queue[chosen].pixels, g_texture_w * 4);
+        }
+        g_shown_valid = 1;
+        for (int n = 0; n < drop; n++) {
+            g_queue_head = (g_queue_head + 1) % VIDEO_QUEUE;
+            g_queue_count--;
+        }
+        SDL_CondSignal(g_frame_cond);
+    }
+    int ended = g_frame_eos && g_queue_count == 0;
+    SDL_UnlockMutex(g_frame_lock);
 
-    if (!g_have_frame) {
-        return -1;
-    }
-
-    if (!g_rgb_ready) {
-        convert_frame(g_frame, g_rgb_frame);
-        g_rgb_ready = 1;
-    }
-
-    /* Create the streaming texture on first use, then refresh it.
-     * NOTE: SDL_PIXELFORMAT_ABGR8888 on little-endian (Switch ARM) expects
-     * pixels in memory as [R, G, B, A], which matches FFmpeg's AV_PIX_FMT_RGBA
-     * output byte-for-byte. Using SDL_PIXELFORMAT_RGBA8888 instead would
-     * byte-swap channels and give the picture a red hue. */
-    if (!g_texture) {
-        g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888,
-                                      SDL_TEXTUREACCESS_STREAMING,
-                                      g_texture_w, g_texture_h);
-    }
-    if (g_texture) {
-        SDL_UpdateTexture(g_texture, NULL, g_rgb_frame->data[0], g_rgb_frame->linesize[0]);
-    }
-
-    return 0;
+    /* Keep the last frame on screen until the clip really ends. */
+    return ended ? -1 : 0;
 }
 
 void video_draw(SDL_Renderer *renderer, int width, int height)
@@ -861,10 +921,10 @@ void video_audio_start(void)
         return;
     }
     if (audio_extra_begin() == 0) {
-        /* Queue the whole clip before video playback starts. The old path
-         * decoded only as video advanced; on the Switch that raced the mixer
-         * and left the climax silent. */
-        video_audio_decode_to(video_duration());
+        /* Queue a head start only. The front end tops the queue up every
+         * frame, so decoding the whole clip here would just stall the
+         * handover. */
+        video_audio_decode_to(0.5);
         g_audio_started = 1;
     }
 }
@@ -877,13 +937,44 @@ void video_audio_stop(void)
 
 void video_close(void)
 {
-    if (g_open_thread) {
+    /* The open worker itself calls this on a failed open; do not self-join. */
+    if (g_open_thread && SDL_GetThreadID(g_open_thread) != SDL_ThreadID()) {
         SDL_WaitThread(g_open_thread, NULL);
         g_open_thread = NULL;
     }
     if (g_open_lock) {
         SDL_DestroyMutex(g_open_lock);
         g_open_lock = NULL;
+    }
+    if (g_frame_thread) {
+        if (g_frame_lock) {
+            SDL_LockMutex(g_frame_lock);
+            g_frame_quit = 1;
+            SDL_CondSignal(g_frame_cond);
+            SDL_UnlockMutex(g_frame_lock);
+        }
+        SDL_WaitThread(g_frame_thread, NULL);
+        g_frame_thread = NULL;
+    }
+    if (g_frame_cond) {
+        SDL_DestroyCond(g_frame_cond);
+        g_frame_cond = NULL;
+    }
+    if (g_frame_lock) {
+        SDL_DestroyMutex(g_frame_lock);
+        g_frame_lock = NULL;
+    }
+    for (int i = 0; i < VIDEO_QUEUE; i++) {
+        free(g_queue[i].pixels);
+        g_queue[i].pixels = NULL;
+    }
+    g_queue_count = 0;
+    g_queue_head = 0;
+    g_frame_eos = 0;
+    g_shown_valid = 0;
+    if (g_decode_frame) {
+        av_frame_free(&g_decode_frame);
+        g_decode_frame = NULL;
     }
     video_audio_stop();
 
@@ -894,26 +985,6 @@ void video_close(void)
     if (g_sws_ctx) {
         sws_freeContext(g_sws_ctx);
         g_sws_ctx = NULL;
-    }
-    if (g_rgb_frame) {
-        av_freep(&g_rgb_frame->data[0]);
-        av_frame_free(&g_rgb_frame);
-        g_rgb_frame = NULL;
-    }
-    if (g_next_frame) {
-        av_frame_free(&g_next_frame);
-        g_next_frame = NULL;
-    }
-    if (g_next_rgb) {
-        av_freep(&g_next_rgb->data[0]);
-        av_frame_free(&g_next_rgb);
-        g_next_rgb = NULL;
-    }
-    g_have_next = 0;
-    g_rgb_ready = 0;
-    if (g_frame) {
-        av_frame_free(&g_frame);
-        g_frame = NULL;
     }
     if (g_codec_ctx) {
         avcodec_free_context(&g_codec_ctx);
@@ -951,11 +1022,6 @@ void video_close(void)
     g_audio_stream = -1;
     g_duration = 0.0;
     g_open = 0;
-    g_have_frame = 0;
-    g_have_next = 0;
-    g_rgb_ready = 0;
-    g_next_pts = 0.0;
-    g_frame_pts = 0.0;
     g_stream_tb = 0.0;
     g_frame_index = 0;
     g_frame_rate = 0.0;

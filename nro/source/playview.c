@@ -198,6 +198,13 @@ static SDL_Color lane_color(const bb_playview *view, int lane)
         color.g = (Uint8)set->colors[lane][1];
         color.b = (Uint8)set->colors[lane][2];
     }
+    if (view->theme == 1) {
+        static const SDL_Color neon[4] = { { 0, 230, 255, 255 }, { 255, 60, 200, 255 },
+                                           { 120, 255, 80, 255 }, { 255, 200, 0, 255 } };
+        if (lane >= 0 && lane < 4) {
+            color = neon[lane];
+        }
+    }
     return color;
 }
 
@@ -284,24 +291,26 @@ static void draw_hud(SDL_Renderer *renderer, const bb_playview *view, int width,
     }
 
     /* Song progress, outlined, filling left to right. */
-    int bar_w = 320;
-    int bar_x = width / 2 - bar_w / 2;
-    int bar_y = 56;
-    box(renderer, bar_x, bar_y, bar_w, 10, (SDL_Color){ 0, 0, 0, 120 });
-    ring_circle(renderer, bar_x, bar_y + 5, 6, 2, (SDL_Color){ 120, 120, 132, 255 });
-    ring_circle(renderer, bar_x + bar_w, bar_y + 5, 6, 2, (SDL_Color){ 120, 120, 132, 255 });
-    box(renderer, bar_x, bar_y, bar_w, 1, (SDL_Color){ 120, 120, 132, 255 });
-    box(renderer, bar_x, bar_y + 9, bar_w, 1, (SDL_Color){ 120, 120, 132, 255 });
-    double progress = 0.0;
-    if (view->duration > 0.0 && view->song_time > 0.0) {
-        progress = view->song_time / view->duration;
-    }
-    if (progress > 1.0) {
-        progress = 1.0;
-    }
-    int fill = (int)(bar_w * progress);
-    if (fill > 0) {
-        box(renderer, bar_x, bar_y + 3, fill, 4, PV_WHITE);
+    if (!view->no_beatbar) {
+        int bar_w = 320;
+        int bar_x = width / 2 - bar_w / 2;
+        int bar_y = 56;
+        box(renderer, bar_x, bar_y, bar_w, 10, (SDL_Color){ 0, 0, 0, 120 });
+        ring_circle(renderer, bar_x, bar_y + 5, 6, 2, (SDL_Color){ 120, 120, 132, 255 });
+        ring_circle(renderer, bar_x + bar_w, bar_y + 5, 6, 2, (SDL_Color){ 120, 120, 132, 255 });
+        box(renderer, bar_x, bar_y, bar_w, 1, (SDL_Color){ 120, 120, 132, 255 });
+        box(renderer, bar_x, bar_y + 9, bar_w, 1, (SDL_Color){ 120, 120, 132, 255 });
+        double progress = 0.0;
+        if (view->duration > 0.0 && view->song_time > 0.0) {
+            progress = view->song_time / view->duration;
+        }
+        if (progress > 1.0) {
+            progress = 1.0;
+        }
+        int fill = (int)(bar_w * progress);
+        if (fill > 0) {
+            box(renderer, bar_x, bar_y + 3, fill, 4, PV_WHITE);
+        }
     }
 
     /* Five stars along the right edge, one per 10% of accuracy over 60%. */
@@ -339,6 +348,7 @@ static void draw_downscroll(SDL_Renderer *renderer, const bb_playview *view, int
     const int receptor_y = height - 88;
     const int spacing = 89;
     int centre = width / 2;
+    double visible = PV_VISIBLE_SEC / (view->note_speed > 0.1 ? view->note_speed : 1.0);
 
     int lane_x[PV_LANES];
     for (int lane = 0; lane < PV_LANES; lane++) {
@@ -371,13 +381,13 @@ static void draw_downscroll(SDL_Renderer *renderer, const bb_playview *view, int
         }
         const bb_note *note = &chart->notes[i];
         double delta = (double)note->t - view->song_time;
-        if (delta > PV_VISIBLE_SEC || delta < -0.25) {
+        if (delta > visible || delta < -0.25) {
             continue;
         }
         int lane = note->lane & 3;
-        int y = receptor_y - (int)(delta / PV_VISIBLE_SEC * (receptor_y - 20));
+        int y = receptor_y - (int)(delta / visible * (receptor_y - 20));
         if (note->hold_end > note->t) {
-            int hold_y = receptor_y - (int)(((double)note->hold_end - view->song_time) / PV_VISIBLE_SEC * (receptor_y - 20));
+            int hold_y = receptor_y - (int)(((double)note->hold_end - view->song_time) / visible * (receptor_y - 20));
             SDL_Color color = lane_color(view, lane);
             if (hold_y < y) {
                 box(renderer, lane_x[lane] - 4, hold_y, 8, y - hold_y, color);
@@ -393,6 +403,7 @@ static void draw_sidescroll(SDL_Renderer *renderer, const bb_playview *view, int
     const int left = 20;
     const int right = width - 20;
     int target = width / 2;
+    double visible = PV_VISIBLE_SEC / (view->note_speed > 0.1 ? view->note_speed : 1.0);
 
     if (view->miss_age >= 0.0 && view->miss_age < 0.3) {
         int alpha = (int)(120.0 * (1.0 - view->miss_age / 0.3));
@@ -415,11 +426,11 @@ static void draw_sidescroll(SDL_Renderer *renderer, const bb_playview *view, int
         }
         const bb_note *note = &chart->notes[i];
         double delta = (double)note->t - view->song_time;
-        if (delta > PV_VISIBLE_SEC || delta < -0.25) {
+        if (delta > visible || delta < -0.25) {
             continue;
         }
         int lane = note->lane & 3;
-        int x = target - (int)(delta / PV_VISIBLE_SEC * (target - left - 24));
+        int x = target - (int)(delta / visible * (target - left - 24));
         draw_note(renderer, view, x, line_y, lane);
     }
 }
@@ -442,6 +453,8 @@ void bb_playview_draw(SDL_Renderer *renderer, const bb_playview *view, int width
         draw_judgement(renderer, view, width, height - PV_BAND_H - 34);
     }
 
-    draw_hud(renderer, view, width, height);
+    if (!view->no_hud) {
+        draw_hud(renderer, view, width, height);
+    }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }

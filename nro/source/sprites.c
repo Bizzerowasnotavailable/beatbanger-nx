@@ -7,6 +7,7 @@
 #include <string.h>
 
 void bb_log(const char *fmt, ...);
+void bb_log_debug(const char *fmt, ...);
 
 static SDL_Texture *open_texture(SDL_Renderer *renderer, const char *path)
 {
@@ -67,7 +68,7 @@ static int sheet_worker(void *data)
         surface = converted;
     }
     surface = sheet_scale_down(surface);
-    bb_log("sheet: %s decoded in %.2fs (%dx%d)", path, (SDL_GetTicks() - decode_started) / 1000.0,
+    bb_log_debug("sheet: %s decoded in %.2fs (%dx%d)", path, (SDL_GetTicks() - decode_started) / 1000.0,
            surface ? surface->w : 0, surface ? surface->h : 0);
 
     SDL_LockMutex(sprites->job.lock);
@@ -228,6 +229,9 @@ static void sheet_upload_begin(bb_sprites *sprites, SDL_Renderer *renderer, SDL_
         SDL_FreeSurface(surface);
         return;
     }
+    /* Match IMG_LoadTexture: blend the sheet's alpha instead of drawing the
+     * raw pixels, or cut-out areas turn into solid blocks. */
+    SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
     sprites->upload.surface = surface;
     sprites->upload.texture = texture;
     sprites->upload.index = index;
@@ -292,7 +296,7 @@ static void sheet_upload_step(bb_sprites *sprites)
         /* The act already passed: drop it so it cannot block the pipeline. */
         sheet_ready_free(sprites);
     }
-    bb_log("sheet: upload %dx%d took %.2fs", up->width, up->height,
+    bb_log_debug("sheet: upload %dx%d took %.2fs", up->width, up->height,
            (SDL_GetTicks() - up->started) / 1000.0);
     SDL_FreeSurface(up->surface);
     memset(up, 0, sizeof(*up));
@@ -334,10 +338,17 @@ int bb_sprites_load(bb_sprites *sprites, bb_arena *arena, SDL_Renderer *renderer
     int loops = bb_keyframes_load(arena, path, &sprites->keyframes);
     sprites->loaded = loops >= 0;
     sprites->job.lock = SDL_CreateMutex();
+    /* Keep an alpha channel: many sheets are cut-outs, and a format without
+     * alpha turns their clear pixels into solid blocks (white backgrounds). */
     sprites->job.format = SDL_PIXELFORMAT_ABGR8888;
     SDL_RendererInfo info;
-    if (renderer && SDL_GetRendererInfo(renderer, &info) == 0 && info.num_texture_formats > 0) {
-        sprites->job.format = info.texture_formats[0];
+    if (renderer && SDL_GetRendererInfo(renderer, &info) == 0) {
+        for (int i = 0; i < info.num_texture_formats; i++) {
+            if (SDL_ISPIXELFORMAT_ALPHA(info.texture_formats[i])) {
+                sprites->job.format = info.texture_formats[i];
+                break;
+            }
+        }
     }
     if (loops > 0) {
         /* Decode the first act now: the lead-in before the song hides it. */

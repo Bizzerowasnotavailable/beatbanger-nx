@@ -26,6 +26,10 @@ typedef struct {
     int miss_lane;
     double miss_age;
     const char *miss_word; /* WHAT!/BOO!/HUH! shown for the lost life */
+    int theme;           /* 0 chart colours, 1 shop NEON LANES */
+    double note_speed;   /* 1.0 is normal; 2.0 halves the travel time */
+    int no_hud;          /* hide hearts, score, stars and progress */
+    int no_beatbar;      /* hide only the song progress bar */
 } bb_playview;
 
 /* Draws the whole play field in front of the level art. */

@@ -3,6 +3,32 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-09 — 7.7.0: offset, worker video and modifiers
+
+* **Modifiers**: L/R on the difficulty screen opens NOTE SPEED (0.5x..2.0x),
+  NO HUD and NO BEAT BAR. The choices save and apply to the next run.
+* **Audio offset**: SETTINGS > GAMEPLAY has a -300..+300 ms offset in 10 ms
+  steps. It shifts the chart clock so notes line up with TVs and speakers that
+  play the sound late. A resets it to 0.
+* **Climax video**: Theora frames now decode on a worker into a four-frame
+  queue, converted at 1280x720. The main thread only uploads, so the ending no
+  longer decodes on its deadline. The clip audio queues a 0.5 s head start and
+  is topped up each frame.
+* **Voice banks**: level voice clips decode on a worker during the chart and
+  song load. A clip is skipped only if a note fires before the worker is done.
+* **Save safety**: the settings file is written to a temp file and swapped in,
+  so a power loss cannot leave a half-written save.
+* **Logging**: DEV > LOGGING sets OFF, ON or DEBUG. Normal logging keeps boot,
+  level and error lines. DEBUG adds per-sheet decode, upload and slow-frame
+  lines.
+* **Legacy mods**: packs with a top-level `chart.cfg` and `song.ogg` are read
+  and appear in MODS beside 2.x packs.
+* **Loading screen**: the level starts loading as soon as the splash shows. The
+  bar follows the real song, first-sheet and voice jobs. The splash stays up
+  while they run, then the first animation loop frame takes over, and the play
+  view starts when they finish (8 s cap).
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.7.0`. Not released.
+
 ## 2026-12-09 — 7.6.0: smooth act changes and async loading
 
 * **Lead-in**: every song now starts after a 2.5 s countdown. Charts put their
