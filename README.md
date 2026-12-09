@@ -16,7 +16,7 @@
   <a href="https://github.com/Bizzerowasnotavailable/beatbanger-nx/stargazers">
     <img alt="GitHub stars" src="https://img.shields.io/github/stars/Bizzerowasnotavailable/beatbanger-nx?style=flat-square&logo=github&color=e0a020">
   </a>
-  <img alt="version" src="https://img.shields.io/badge/version-7.4.0-e0a020?style=flat-square">
+  <img alt="version" src="https://img.shields.io/badge/version-7.6.0-e0a020?style=flat-square">
   <img alt="platform" src="https://img.shields.io/badge/platform-Nintendo%20Switch-e60012?style=flat-square">
   <img alt="language" src="https://img.shields.io/badge/language-C99-00599C?style=flat-square">
 </p>
@@ -39,6 +39,8 @@ Grab the latest `beatbanger-nx.nro` and `SHA256SUMS` from the
 2. Put your own Beat Banger files in `sdmc:/switch/beatbanger/`.
 3. Launch it from the homebrew menu.
 
+The NRO has been run on real Switch hardware from the homebrew menu.
+
 Verify the download with:
 
 ```sh
@@ -48,6 +50,7 @@ sha256sum -c SHA256SUMS
 ## Highlights
 
 - Native four-lane rhythm loop with judgement, combo, score, accuracy and four lives.
+- A short lead-in before every song, so the first note is never on the downbeat.
 - Chart-clock-locked OGG playback, hit SFX and a menu loop from your install.
 - Sprite sheets, camera keys and layered backgrounds driven by `keyframes.cfg`.
 - Pre and post photo cutscenes with panels, dialogue and mixed audio.
@@ -113,17 +116,16 @@ with unlock state saved to the settings file.
 
 ## Progression
 
-**21 of 25 milestones complete (84%).** The remaining work is optional retail
-shell content and hardware validation:
+**22 of 25 milestones complete (88%).** The remaining work is optional retail
+shell content:
 
 ```text
-█████████████████████░░░░  84%   (21 of 25 milestones)
+██████████████████████░░░  88%   (22 of 25 milestones)
 ```
 
 - Extras hub
 - Shop
 - Remaining main-menu entries
-- Real hardware boot test
 
 See [JOURNEY.md](JOURNEY.md) for release notes and boot logs.
 

@@ -11,12 +11,57 @@
 
 #define BB_SPRITE_PATH 768
 
+/* One sheet decode running off the render thread. The worker turns the PNG
+ * into a surface; the render thread uploads it when the act changes. */
+typedef struct {
+    SDL_Thread *thread;
+    SDL_mutex *lock;
+    int busy;  /* worker is still decoding */
+    int ready; /* surface is decoded and waiting for the upload */
+    int index; /* loop the surface belongs to */
+    Uint32 format; /* renderer texture format the worker converts to */
+    char path[BB_SPRITE_PATH];
+    SDL_Surface *surface;
+} bb_sheet_job;
+
+/* A big sheet is copied to the GPU in slices, so one act change cannot eat a
+ * whole frame. The sheet appears when the last slice lands. */
+typedef struct {
+    SDL_Surface *surface;
+    SDL_Texture *texture;
+    int index; /* loop the surface belongs to */
+    Uint32 started; /* SDL ticks when the upload began */
+    int rows_done;
+    int rows_step;
+    int width;
+    int height;
+} bb_sheet_upload;
+
+/* A sheet that is already on the GPU, waiting for its act. */
+typedef struct {
+    SDL_Texture *texture;
+    int index;
+    char file[BB_SPRITE_PATH];
+    int cols;
+    int rows;
+    int total;
+    int width;
+    int height;
+} bb_sheet_ready;
+
 typedef struct {
     bb_keyframes keyframes;
     char image_dir[BB_SPRITE_PATH];
     int loaded;
     int loop_index; /* loop whose sheet is resident, -1 for none */
     SDL_Texture *sheet;
+    char sheet_file[BB_SPRITE_PATH]; /* file the resident sheet came from */
+    int sheet_w;                     /* resident texture size, cached */
+    int sheet_h;
+    int pending_loop;                /* act whose sheet is still on its way */
+    bb_sheet_job job;
+    bb_sheet_upload upload;
+    bb_sheet_ready ready; /* next act's sheet, already uploaded */
     int sheet_cols;
     int sheet_rows;
     int sheet_total;

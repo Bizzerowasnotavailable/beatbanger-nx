@@ -36,6 +36,10 @@ void audio_voice_unload_all(void);
 void audio_set_volume(int channel, int percent);
 int audio_volume(int channel);
 int audio_load(const char *ogg_path);
+/* Background song decode: start it, poll it each frame, cancel it on exit. */
+int audio_load_async(const char *ogg_path);
+int audio_load_poll(void);
+void audio_load_cancel(void);
 int audio_menu_load(const char *ogg_path);
 void audio_play(void);
 void audio_menu_play(void);

@@ -29,8 +29,11 @@
 
 #define SCREEN_W     1280
 #define SCREEN_H     720
-#define BB_VERSION   "7.4.0"
+#define BB_VERSION   "7.6.0"
 #define VISIBLE_SEC  2.2
+/* Padding in front of every song. Charts put their first note on 0.0, so
+ * without it the note is at the receptor the moment the audio starts. */
+#define LEAD_IN_SEC  2.5
 #define INPUT_WINDOW 0.180
 #define ENDING_FPS   8.0
 #define ENDING_MIN   2.0
@@ -159,6 +162,10 @@ typedef struct {
     int last_judgement;
     double last_judgement_at;
     int audio_loaded;
+    int audio_pending;  /* song decoded, playback waits for the lead-in */
+    int audio_decoding; /* song decode is still running on the worker */
+    double lead_in;    /* seconds of padding before the song starts */
+    double lead_in_at; /* wall clock when the pending song may start */
     /* voice_bank clips preloaded for this run, one audio slot per unique file */
     const char *voice_paths[BB_VOICE_CLIPS];
     int voice_bank_slots[BB_KF_VOICE_BANKS][BB_KF_VOICE_PATHS];
@@ -184,6 +191,7 @@ typedef struct {
     int selftest;
     double selftest_log;
     double selftest_quit;
+    int slow_frames; /* diagnostic: frames over 30 ms, capped in the log */
 } app;
 
 /* ------------------------------------------------------------------ log */
@@ -1314,15 +1322,16 @@ static void start_level(app *a)
     }
 
     a->audio_loaded = 0;
+    a->audio_pending = 0;
+    a->audio_decoding = 0;
     a->paused = 0;
     a->result_counted = 0;
     if (level->song && level->song[0]) {
-        double load_started = now_seconds();
-        if (audio_load(level->song) == 0) {
-            audio_play();
-            a->audio_loaded = 1;
-            blog("audio: %s len=%.1fs rate=%d ch=%d load=%.2fs", level->song, audio_length(), audio_rate(),
-                 audio_channels(), now_seconds() - load_started);
+        /* The decode runs on a worker while the splash and the lead-in play,
+         * so the song no longer blocks the start of the level. */
+        if (audio_load_async(level->song) == 0) {
+            a->audio_decoding = 1;
+            blog("audio: %s decoding in background", level->song);
         } else {
             audio_stop();
             blog("audio failed: %s", audio_error());
@@ -1365,10 +1374,13 @@ static void start_level(app *a)
              a->skip_start_time);
     }
     a->song_started = now_seconds();
+    /* SKIP starts mid-song, so only a normal start gets the padding. */
+    a->lead_in = a->skip_started >= 0.0 ? 0.0 : LEAD_IN_SEC;
+    a->lead_in_at = a->song_started + a->lead_in;
     if (a->skip_started >= 0.0) {
         a->song_time = a->skip_start_time - level->song_offset;
     } else {
-        a->song_time = -level->song_offset;
+        a->song_time = -level->song_offset - a->lead_in;
     }
 
     /* The chart's last note hands over to a short climax clip. There is no
@@ -1413,6 +1425,13 @@ static void start_level(app *a)
     a->end_time = chart_end + tail;
     blog("start level=%s chart=%s notes=%d chart_end=%.1f dur=%.1f", level->id, chart->name, chart->note_count,
          chart_end, a->end_time);
+    /* Read and open the climax clip now, while the chart plays, so the
+     * handover at the last note does not pay for it. */
+    if (a->ending_clip[0] && !a->streamer_mode) {
+        if (video_open_async(a->ending_clip, a->renderer) == 0) {
+            blog("ending: pre-opening %s in background", a->ending_clip);
+        }
+    }
     a->view = VIEW_PLAY;
 }
 
@@ -1618,7 +1637,14 @@ static void update_play(app *a)
             a->sprites.frozen = 0;
             audio_set_muffled(0);
         }
-        if (a->ending_clip[0] && !a->streamer_mode && video_open(a->ending_clip, a->renderer) == 0) {
+        int video_ready = 0;
+        if (a->ending_clip[0] && !a->streamer_mode) {
+            video_ready = video_open_wait() == 0;
+            if (!video_ready) {
+                video_ready = video_open(a->ending_clip, a->renderer) == 0;
+            }
+        }
+        if (video_ready) {
             a->ending_video = 1;
             blog("ending: chart over at %.2f, playing climax video %.2fs clip=%s",
                  a->song_time, video_duration(), a->ending_clip);
@@ -1720,8 +1746,12 @@ static void draw_play(app *a)
     }
     if (a->sprites.transitions != a->seen_scene_transitions) {
         a->seen_scene_transitions = a->sprites.transitions;
-        a->scene_flash_at = now_seconds();
-        audio_sfx_play(BB_SFX_SHUTTER);
+        /* Mods skip the blink and its shutter: their sheets are much bigger
+         * than retail, and the flash only makes the swap look like a hitch. */
+        if (!level_is_mod(current_level(a))) {
+            a->scene_flash_at = now_seconds();
+            audio_sfx_play(BB_SFX_SHUTTER);
+        }
     }
     if (strcmp(a->sprite_status, a->sprites.status) != 0) {
         snprintf(a->sprite_status, sizeof(a->sprite_status), "%s", a->sprites.status);
@@ -1794,8 +1824,12 @@ static void abandon_run(app *a, view_t target)
     a->frozen = 0;
     a->sprites.frozen = 0;
     a->audio_loaded = 0;
+    a->audio_pending = 0;
+    a->audio_decoding = 0;
+    audio_load_cancel();
     audio_set_muffled(0);
     audio_stop();
+    video_close();
     audio_voice_unload_all();
     if (target != VIEW_PLAY) {
         resume_menu_music(a);
@@ -3256,6 +3290,7 @@ int main(int argc, char **argv)
 
     int running = 1;
     while (running) {
+        double frame_started = now_seconds();
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
             if (event.type == SDL_QUIT) {
@@ -3633,6 +3668,7 @@ int main(int argc, char **argv)
                         a.unpausing = 0;
                         double paused_for = now_seconds() - a.pause_started;
                         a.song_started += paused_for;
+                        a.lead_in_at += paused_for;
                         if (a.ending) {
                             a.ending_at += paused_for;
                         }
@@ -3706,17 +3742,39 @@ int main(int argc, char **argv)
                         blog("ending: song ended at %.2f", a.song_time);
                     }
                 } else {
+                    if (a.audio_decoding) {
+                        int loaded = audio_load_poll();
+                        if (loaded != 0) {
+                            a.audio_decoding = 0;
+                            a.audio_loaded = loaded > 0;
+                            a.audio_pending = loaded > 0;
+                            blog(loaded > 0 ? "audio: decoded in background, lead-in starts"
+                                            : "audio: background decode failed");
+                        }
+                        /* Hold the countdown until the song is ready. */
+                        a.song_started = now_seconds();
+                        a.lead_in_at = a.song_started + a.lead_in;
+                    }
                     if (a.skip_started >= 0.0) {
                         a.song_time = a.skip_start_time + (now_seconds() - a.skip_started) -
                                       (level ? level->song_offset : 0.0);
                     } else {
                         double elapsed = now_seconds() - a.song_started;
-                        if (a.audio_loaded && elapsed > 1.5 && audio_position() <= 0.01) {
+                        if (a.audio_pending && now_seconds() >= a.lead_in_at) {
+                            /* Padding is over: start the song and hand the
+                             * chart clock over to the audio. */
+                            audio_play();
+                            a.audio_pending = 0;
+                            blog("audio: started after %.1fs lead-in", a.lead_in);
+                        }
+                        if (a.audio_loaded && !a.audio_pending && elapsed > a.lead_in + 1.5 &&
+                            audio_position() <= 0.01) {
                             a.audio_loaded = 0;
                             blog("audio stalled, falling back to the clock");
                         }
-                        a.song_time = (a.audio_loaded ? audio_position() : elapsed) -
-                                      (level ? level->song_offset : 0.0);
+                        double clock = (a.audio_loaded && !a.audio_pending) ? audio_position()
+                                                                           : elapsed - a.lead_in;
+                        a.song_time = clock - (level ? level->song_offset : 0.0);
                     }
                 }
                 if (a.botplay || a.selftest) {
@@ -3794,6 +3852,13 @@ int main(int argc, char **argv)
         SDL_RenderPresent(a.renderer);
         if (a.view == VIEW_PLAY && a.ending && a.ending_video) {
             video_prefetch();
+        }
+        /* Diagnostic: a frame over 30 ms is a dropped frame at 60 Hz. */
+        double frame_ms = (now_seconds() - frame_started) * 1000.0;
+        if (frame_ms > 30.0 && a.slow_frames < 200) {
+            a.slow_frames++;
+            blog("slow frame %.1fms view=%d act=%d upload=%d ready=%d", frame_ms, a.view,
+                 a.sprites.loop_index, a.sprites.upload.texture != NULL, a.sprites.ready.texture != NULL);
         }
     }
 

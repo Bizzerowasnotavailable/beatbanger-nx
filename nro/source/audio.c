@@ -44,6 +44,15 @@ static int g_paused;
 static int g_has_menu;
 static char g_error[240];
 
+/* Background song decode state. */
+static SDL_Thread *g_load_thread;
+static SDL_mutex *g_load_lock;
+static int g_load_busy;
+static int g_load_ready;
+static short *g_load_data;
+static Uint32 g_load_frames;
+static char g_load_path[512];
+
 static int g_muffled;
 static float g_lowpass;
 
@@ -166,7 +175,9 @@ static void mix(void *userdata, Uint8 *stream, int len)
     int voice_gain = (g_vol_master * g_vol_voice + 50) / 100;
     for (int i = 0; i < frames; i++) {
         int sample = 0;
-        if (g_active && g_cursor < g_active->frames) {
+        /* Paused freezes the song and the cutscene clip, not the interface
+         * sounds: the pause menu still needs its move and confirm beeps. */
+        if (g_active && !g_paused && g_cursor < g_active->frames) {
             int gain = g_active == &g_scene ? voice_gain : music_gain;
             sample = g_extra_on ? 0 : g_active->data[g_cursor * 2] * gain / 100;
             g_cursor++;
@@ -175,7 +186,7 @@ static void mix(void *userdata, Uint8 *stream, int len)
                 g_cursor = 0; /* loop: charts can outlast the track */
             }
         }
-        if (g_extra_on && g_extra_cursor < g_extra_frames) {
+        if (g_extra_on && !g_paused && g_extra_cursor < g_extra_frames) {
             int left = g_extra[g_extra_cursor * 2];
             int right = g_extra[g_extra_cursor * 2 + 1];
             sample += (left + right) / 2 * voice_gain / 100;
@@ -321,6 +332,11 @@ void audio_unload(void)
     g_paused = 0;
     g_muffled = 0;
     g_lowpass = 0.0f;
+    audio_load_cancel();
+    if (g_load_lock) {
+        SDL_DestroyMutex(g_load_lock);
+        g_load_lock = NULL;
+    }
 }
 
 /* Decodes an OGG into the device format. Caller frees. */
@@ -375,6 +391,107 @@ static short *decode_track(const char *ogg_path, Uint32 *frames_out)
     int frame_bytes = (int)sizeof(short) * (g_have.channels ? g_have.channels : 1);
     *frames_out = (Uint32)got / (Uint32)frame_bytes;
     return converted;
+}
+
+/* Background song decode: the worker turns the OGG into device PCM while the
+ * splash and the lead-in run, so the song no longer blocks the start. */
+static int load_worker(void *data)
+{
+    (void)data;
+    Uint32 frames = 0;
+    short *pcm = decode_track(g_load_path, &frames);
+    SDL_LockMutex(g_load_lock);
+    g_load_data = pcm;
+    g_load_frames = frames;
+    g_load_ready = 1;
+    g_load_busy = 0;
+    SDL_UnlockMutex(g_load_lock);
+    return 0;
+}
+
+int audio_load_async(const char *ogg_path)
+{
+    if (audio_init() != 0) {
+        return -1;
+    }
+    if (g_load_busy) {
+        return -1;
+    }
+    if (g_load_thread) {
+        SDL_WaitThread(g_load_thread, NULL);
+        g_load_thread = NULL;
+    }
+    if (!g_load_lock) {
+        g_load_lock = SDL_CreateMutex();
+    }
+    if (!g_load_lock) {
+        return -1;
+    }
+    snprintf(g_load_path, sizeof(g_load_path), "%s", ogg_path);
+    SDL_LockMutex(g_load_lock);
+    g_load_ready = 0;
+    g_load_busy = 1;
+    SDL_UnlockMutex(g_load_lock);
+    g_load_thread = SDL_CreateThreadWithStackSize(load_worker, "bb-song", 512 * 1024, NULL);
+    if (!g_load_thread) {
+        g_load_busy = 0;
+        return -1;
+    }
+    return 0;
+}
+
+/* 0 while decoding, 1 when the song is installed, -1 when the decode failed. */
+int audio_load_poll(void)
+{
+    if (!g_load_lock) {
+        return -1;
+    }
+    SDL_LockMutex(g_load_lock);
+    int ready = g_load_ready;
+    short *pcm = g_load_data;
+    Uint32 frames = g_load_frames;
+    if (ready) {
+        g_load_data = NULL;
+        g_load_ready = 0;
+    }
+    SDL_UnlockMutex(g_load_lock);
+    if (!ready) {
+        return 0;
+    }
+    if (!pcm) {
+        return -1;
+    }
+    SDL_LockAudioDevice(g_device);
+    free(g_song.data);
+    g_song.data = pcm;
+    g_song.frames = frames;
+    g_active = NULL;
+    g_cursor = 0;
+    g_played_frames = 0;
+    g_muffled = 0;
+    g_lowpass = 0.0f;
+    SDL_UnlockAudioDevice(g_device);
+    return 1;
+}
+
+/* Drops a decode that is still running, for a run that is being left. */
+void audio_load_cancel(void)
+{
+    if (g_load_thread) {
+        SDL_WaitThread(g_load_thread, NULL);
+        g_load_thread = NULL;
+    }
+    if (!g_load_lock) {
+        return;
+    }
+    SDL_LockMutex(g_load_lock);
+    if (g_load_data) {
+        free(g_load_data);
+        g_load_data = NULL;
+    }
+    g_load_ready = 0;
+    g_load_busy = 0;
+    SDL_UnlockMutex(g_load_lock);
 }
 
 int audio_load(const char *ogg_path)
@@ -478,20 +595,22 @@ void audio_stop(void)
 
 void audio_pause(void)
 {
-    if (!g_ready || !g_playing || g_paused) {
+    if (!g_ready || g_paused) {
         return;
     }
-    SDL_PauseAudioDevice(g_device, 1);
+    /* Freeze the mixer, not the device. Pausing the device made every sound
+     * effect unpause it again, so a pause-menu beep restarted the song. The
+     * played-frame counter stops with the song, so the chart clock stops too. */
     g_paused = 1;
 }
 
 void audio_resume(void)
 {
-    if (!g_ready || !g_playing || !g_paused) {
+    if (!g_ready || !g_paused) {
         return;
     }
-    SDL_PauseAudioDevice(g_device, 0);
     g_paused = 0;
+    SDL_PauseAudioDevice(g_device, 0);
 }
 
 int audio_sfx_load(int id, const char *ogg_path)

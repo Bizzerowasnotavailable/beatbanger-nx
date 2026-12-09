@@ -3,6 +3,25 @@
 Progress report for Beat Banger NX. Updated as the port advances; newest entry
 on top.
 
+## 2026-12-09 — 7.6.0: smooth act changes and async loading
+
+* **Lead-in**: every song now starts after a 2.5 s countdown. Charts put their
+  first note on 0.0, so the note was at the receptor the moment the audio
+  started. The chart clock starts at -2.5 and hands over to the audio clock,
+  so notes stay on the beat. SKIP TO ENDING keeps no lead-in.
+* **Pause**: the pause freezes the mixer, not the device. A pause-menu sound
+  effect used to unpause the device and restart the song.
+* **Sheets**: act sheets decode on a low-priority worker, are scaled to 2560 px
+  wide, and upload to the GPU in slices during the current act. The next act
+  waits in a `ready` slot, so an act change costs no load. Repeated sheet files
+  are reused. Mods skip the act blink and shutter.
+* **Song**: the level song decodes on a worker while the splash and the lead-in
+  play. The countdown holds until the song is ready, so the clock stays in sync.
+* **Video**: the climax clip opens on a worker at level start, so the handover
+  at the last note no longer pays for the file read and decoder open.
+* **Hardware**: the NRO has been run on real Switch hardware.
+* **Version**: `BB_VERSION` and `APP_VERSION` are now `7.6.0`. Released.
+
 ## 2026-12-08 — 7.4.0: hit notes restore hearts
 
 * **Hearts**: every landed note (PERFECT, GREAT, GOOD or BAD) restores one

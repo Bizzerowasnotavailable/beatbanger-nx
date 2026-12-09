@@ -15,6 +15,11 @@
  * the streaming texture. Returns 0 on success, -1 on failure. */
 int video_open(const char *path, SDL_Renderer *renderer);
 
+/* Open the clip on a worker while the chart plays. video_open_wait joins it
+ * and returns 0 when the clip is ready. */
+int video_open_async(const char *path, SDL_Renderer *renderer);
+int video_open_wait(void);
+
 /* Advance playback to time `t` (seconds from the clip start) and upload the
  * matching frame to the texture. Decodes sequentially: each call advances
  * the decode pointer as needed, so no seeking is required while the clip

@@ -105,6 +105,14 @@ static int g_frame_index = 0;   /* frames decoded so far */
 static double g_frame_rate = 0.0; /* frames per second, fallback timing */
 static char g_last_error[256];   /* reason for the last failed video_open */
 
+/* Background open: the file read, demuxer and first frame decode run on a
+ * worker while the chart plays, so the ending handover costs nothing. */
+static SDL_Thread *g_open_thread;
+static SDL_mutex *g_open_lock;
+static int g_open_busy;
+static char g_open_path[512];
+static SDL_Renderer *g_open_renderer;
+
 /* File data kept alive for the whole video session: FFmpeg's AVIOContext
  * reads through the stdio-loaded memory buffer because sdmc: paths are not
  * resolved by FFmpeg's own IO layer on the Switch. */
@@ -194,9 +202,11 @@ static void convert_frame(AVFrame *src, AVFrame *dst)
               g_codec_ctx->height, dst->data, dst->linesize);
 }
 
-int video_open(const char *path, SDL_Renderer *renderer)
+static int video_open_internal(const char *path, SDL_Renderer *renderer, int close_first)
 {
-    video_close();
+    if (close_first) {
+        video_close();
+    }
 
     g_renderer = renderer;
 
@@ -389,6 +399,59 @@ int video_open(const char *path, SDL_Renderer *renderer)
     g_open = 1;
     g_last_error[0] = '\0';
     return 0;
+}
+
+int video_open(const char *path, SDL_Renderer *renderer)
+{
+    return video_open_internal(path, renderer, 1);
+}
+
+static int video_open_worker(void *data)
+{
+    (void)data;
+    if (video_open_internal(g_open_path, g_open_renderer, 0) == 0) {
+        video_audio_open();
+    }
+    SDL_LockMutex(g_open_lock);
+    g_open_busy = 0;
+    SDL_UnlockMutex(g_open_lock);
+    return 0;
+}
+
+int video_open_async(const char *path, SDL_Renderer *renderer)
+{
+    video_close();
+    if (!g_open_lock) {
+        g_open_lock = SDL_CreateMutex();
+    }
+    if (!g_open_lock) {
+        return -1;
+    }
+    if (g_open_thread) {
+        SDL_WaitThread(g_open_thread, NULL);
+        g_open_thread = NULL;
+    }
+    snprintf(g_open_path, sizeof(g_open_path), "%s", path);
+    g_open_renderer = renderer;
+    SDL_LockMutex(g_open_lock);
+    g_open_busy = 1;
+    SDL_UnlockMutex(g_open_lock);
+    g_open_thread = SDL_CreateThreadWithStackSize(video_open_worker, "bb-video", 1024 * 1024, NULL);
+    if (!g_open_thread) {
+        g_open_busy = 0;
+        return -1;
+    }
+    return 0;
+}
+
+/* Joins the background open and reports whether the clip is ready. */
+int video_open_wait(void)
+{
+    if (g_open_thread) {
+        SDL_WaitThread(g_open_thread, NULL);
+        g_open_thread = NULL;
+    }
+    return video_is_open() ? 0 : -1;
 }
 
 /* Decode and convert the following frame while the current one is on screen,
@@ -814,6 +877,14 @@ void video_audio_stop(void)
 
 void video_close(void)
 {
+    if (g_open_thread) {
+        SDL_WaitThread(g_open_thread, NULL);
+        g_open_thread = NULL;
+    }
+    if (g_open_lock) {
+        SDL_DestroyMutex(g_open_lock);
+        g_open_lock = NULL;
+    }
     video_audio_stop();
 
     if (g_texture) {
